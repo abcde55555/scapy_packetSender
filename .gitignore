@@ -1,0 +1,43 @@
+# scapy源码目录（本地依赖，不提交）
+scapy/
+
+# pcap样本文件目录
+pcap/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# 虚拟环境
+venv/
+env/
+.env
+.venv/
+
+# 上传临时文件
+uploads/
+
+# pcap抓包文件
+*.pcap
+*.pcapng
+*.cap
+
+# 日志文件
+*.log
+flask_out.txt
+flask_err.txt
+httpserver_out.txt
+httpserver_err.txt
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db

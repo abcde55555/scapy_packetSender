@@ -1,0 +1,2394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scapy Packet Sender</title>
+  <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css" />
+  <style>
+    :root {
+      --bg-primary: #0d0d1a;
+      --bg-secondary: #13132a;
+      --bg-panel: #1a1a2e;
+      --bg-card: #16213e;
+      --bg-hover: #1f2b45;
+      --bg-selected: #0f3460;
+      --border-color: #2a2a4a;
+      --border-accent: #3d5a8a;
+      --text-primary: #c8d3e6;
+      --text-secondary: #8899bb;
+      --text-muted: #556688;
+      --accent-blue: #4d9de0;
+      --accent-green: #2ecc71;
+      --accent-orange: #e67e22;
+      --accent-red: #e74c3c;
+      --accent-purple: #9b59b6;
+      --mono-font: 'Consolas', 'Courier New', monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+
+    body {
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      font-family: 'Segoe UI', sans-serif;
+      font-size: 13px;
+    }
+
+    #app {
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Toolbar ── */
+    #toolbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      background: var(--bg-secondary);
+      border-bottom: 1px solid var(--border-color);
+      flex-shrink: 0;
+      height: 46px;
+    }
+
+    #toolbar .brand {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--accent-blue);
+      letter-spacing: 1px;
+      margin-right: 12px;
+      font-family: var(--mono-font);
+    }
+
+    #toolbar .el-select { width: 200px; }
+
+    /* ── Main layout ── */
+    #main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    /* ── Left panel ── */
+    #left-panel {
+      width: 42%;
+      min-width: 280px;
+      display: flex;
+      flex-direction: column;
+      border-right: 2px solid var(--border-color);
+      background: var(--bg-panel);
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    #left-panel .panel-header {
+      padding: 6px 10px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    /* ── Right panel ── */
+    #right-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    #right-panel .panel-header {
+      padding: 6px 10px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    /* ── Bottom log panel ── */
+    #log-panel {
+      height: 150px;
+      min-height: 30px;
+      max-height: 60vh;
+      background: var(--bg-secondary);
+      border-top: 2px solid var(--border-color);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+      flex-grow: 0;
+      position: relative;
+      transition: height 0.2s ease;
+      overflow: hidden;
+    }
+
+    #log-panel.collapsed {
+      height: 30px !important;
+      min-height: 30px;
+    }
+
+    /* resize handle */
+    #log-resize-handle {
+      height: 5px;
+      background: transparent;
+      cursor: ns-resize;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    #log-resize-handle::before {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 40px;
+      height: 3px;
+      background: var(--border-accent);
+      border-radius: 2px;
+      transition: background 0.15s;
+    }
+
+    #log-resize-handle:hover::before { background: var(--accent-blue); }
+
+    #log-panel .log-header {
+      padding: 4px 10px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      height: 26px;
+      user-select: none;
+    }
+
+    .log-header-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .log-collapse-btn {
+      background: none;
+      border: none;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 12px;
+      padding: 0 4px;
+      line-height: 1;
+      transition: color 0.15s;
+    }
+
+    .log-collapse-btn:hover { color: var(--accent-blue); }
+
+    #log-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 4px 10px;
+      font-family: var(--mono-font);
+      font-size: 12px;
+      min-height: 0;
+    }
+
+    #log-panel.collapsed #log-content {
+      display: none;
+    }
+
+    #log-panel.collapsed #log-resize-handle {
+      display: none;
+    }
+
+    .log-entry { padding: 1px 0; line-height: 1.5; }
+    .log-info  { color: #7ecfff; }
+    .log-ok    { color: var(--accent-green); }
+    .log-warn  { color: var(--accent-orange); }
+    .log-error { color: var(--accent-red); }
+
+    /* ── Packet table ── */
+    .packet-table-wrap {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: auto;
+      min-height: 0;
+    }
+
+    .packet-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono-font);
+      font-size: 12px;
+    }
+
+    .packet-table thead th {
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      padding: 5px 6px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-accent);
+      position: sticky;
+      top: 0;
+      white-space: nowrap;
+      font-family: 'Segoe UI', sans-serif;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+
+    .packet-table tbody tr {
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+
+    .packet-table tbody tr:hover { background: var(--bg-hover); }
+    .packet-table tbody tr.selected { background: var(--bg-selected) !important; }
+
+    .packet-table tbody td {
+      padding: 4px 6px;
+      border-bottom: 1px solid #1e1e38;
+      white-space: nowrap;
+      overflow: hidden;
+      max-width: 90px;
+      text-overflow: ellipsis;
+    }
+
+    .proto-badge {
+      padding: 1px 6px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .proto-tcp  { background: #1a3a5c; color: #4d9de0; }
+    .proto-udp  { background: #2a1a4a; color: #9b59b6; }
+    .proto-icmp { background: #3a2a0a; color: #e67e22; }
+    .proto-arp  { background: #0a3a1a; color: #2ecc71; }
+    .proto-other{ background: #2a2a3a; color: #8899bb; }
+
+    /* ── Context Menu ── */
+    #context-menu {
+      position: fixed;
+      z-index: 9999;
+      background: #1e2030;
+      border: 1px solid #3a3f5c;
+      border-radius: 6px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.5);
+      min-width: 160px;
+      padding: 4px 0;
+    }
+    .ctx-item {
+      padding: 8px 16px;
+      cursor: pointer;
+      font-size: 13px;
+      color: #c8cde4;
+      white-space: nowrap;
+      user-select: none;
+    }
+    .ctx-item:hover {
+      background: #2a304a;
+      color: #ffffff;
+    }
+
+    /* ── Detail panel ── */
+    .detail-wrap {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+      min-height: 0;
+    }
+
+    .layer-block {
+      margin-bottom: 8px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .layer-title {
+      background: var(--bg-card);
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-blue);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    .layer-title:hover { background: var(--bg-hover); }
+
+    .layer-body {
+      padding: 0;
+    }
+
+    .field-row:last-child { border-bottom: none; }
+
+    .field-name {
+      width: 140px;
+      min-width: 140px;
+      padding: 4px 10px;
+      color: var(--text-secondary);
+      font-family: var(--mono-font);
+      font-size: 12px;
+      background: #141428;
+      border-right: 1px solid var(--border-color);
+    }
+
+    .field-value {
+      flex: 1;
+      padding: 4px 8px;
+      font-family: var(--mono-font);
+      font-size: 12px;
+      color: var(--text-primary);
+      position: relative;
+    }
+
+    .field-value input {
+      width: 100%;
+      background: #0d1525;
+      border: 1px solid var(--accent-blue);
+      border-radius: 3px;
+      color: var(--text-primary);
+      font-family: var(--mono-font);
+      font-size: 12px;
+      padding: 2px 6px;
+      outline: none;
+    }
+
+    .field-value .val-display {
+      cursor: text;
+      display: block;
+      min-height: 18px;
+    }
+
+    .field-value .val-display:hover { color: #fff; }
+
+    /* ── Edit icon in field row ── */
+    .field-row {
+      display: flex;
+      align-items: center;
+      border-bottom: 1px solid #1a1a30;
+      min-height: 28px;
+      position: relative;
+    }
+
+    .field-edit-icon {
+      display: none;
+      position: absolute;
+      right: 6px;
+      top: 50%;
+      transform: translateY(-50%);
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 12px;
+      padding: 2px 4px;
+      border-radius: 3px;
+      line-height: 1;
+      transition: color 0.15s, background 0.15s;
+      background: transparent;
+      border: none;
+    }
+
+    .field-row:hover .field-edit-icon { display: flex; align-items: center; }
+    .field-edit-icon:hover { color: var(--accent-blue); background: rgba(77,157,224,0.12); }
+
+    /* highlight editable fields */
+    .field-row.editable:hover .field-value .val-display {
+      border-bottom: 1px dashed var(--text-muted);
+    }
+
+    /* ── Save button highlight ── */
+    .save-btn-highlight {
+      background: linear-gradient(135deg, #0d7a40, #1aab5c) !important;
+      border-color: #22cc6e !important;
+      color: #fff !important;
+      font-weight: 600 !important;
+      box-shadow: 0 0 8px rgba(34,204,110,0.35) !important;
+      letter-spacing: 0.3px;
+    }
+
+    .save-btn-highlight:hover {
+      background: linear-gradient(135deg, #0f9a50, #20cc6a) !important;
+      box-shadow: 0 0 12px rgba(34,204,110,0.5) !important;
+    }
+
+    .save-btn-highlight.is-disabled {
+      opacity: 0.45 !important;
+      box-shadow: none !important;
+    }
+
+    /* ── Hex dump ── */
+    .hex-block {
+      margin: 8px;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .hex-title {
+      background: var(--bg-card);
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-orange);
+    }
+
+    .hex-content {
+      padding: 8px;
+      font-family: var(--mono-font);
+      font-size: 12px;
+      line-height: 1.7;
+      color: #9ab;
+      background: #0a0a18;
+      white-space: pre;
+      overflow-x: auto;
+      max-height: 160px;
+    }
+
+    .hex-line { display: flex; gap: 16px; }
+    .hex-offset { color: #556; min-width: 50px; }
+    .hex-bytes  { color: #7ecfff; min-width: 300px; }
+    .hex-ascii  { color: #8a9; }
+
+    /* ── detail action bar ── */
+    .detail-actions {
+      padding: 8px 10px;
+      background: var(--bg-card);
+      border-top: 1px solid var(--border-color);
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+      align-items: center;
+    }
+
+    .detail-actions .edit-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-left: auto;
+    }
+
+    /* ── Element Plus dark overrides ── */
+    .el-button { font-size: 12px !important; }
+
+    .el-button--primary {
+      --el-button-bg-color: #1a4a7a !important;
+      --el-button-border-color: #2a6aaa !important;
+      --el-button-hover-bg-color: #235a90 !important;
+    }
+
+    .el-button--success {
+      --el-button-bg-color: #145a32 !important;
+      --el-button-border-color: #1e8449 !important;
+    }
+
+    .el-button--warning {
+      --el-button-bg-color: #7d4e00 !important;
+      --el-button-border-color: #a86200 !important;
+    }
+
+    .el-button--danger {
+      --el-button-bg-color: #5a1a1a !important;
+      --el-button-border-color: #8a2222 !important;
+    }
+
+    .el-select__wrapper {
+      background: var(--bg-card) !important;
+      border-color: var(--border-accent) !important;
+      color: var(--text-primary) !important;
+      box-shadow: none !important;
+    }
+
+    .el-select__placeholder { color: var(--text-muted) !important; }
+
+    /* dialog dark */
+    .el-overlay-dialog .el-dialog {
+      background: var(--bg-panel) !important;
+      border: 1px solid var(--border-accent) !important;
+    }
+    .el-dialog__title { color: var(--text-primary) !important; }
+    .el-dialog__body  { color: var(--text-primary) !important; }
+    .el-dialog__headerbtn .el-icon { color: var(--text-secondary) !important; }
+
+    .el-form-item__label { color: var(--text-secondary) !important; font-size: 12px !important; }
+
+    .el-input__wrapper {
+      background: var(--bg-card) !important;
+      border-color: var(--border-accent) !important;
+      box-shadow: none !important;
+    }
+    .el-input__inner { color: var(--text-primary) !important; font-family: var(--mono-font) !important; }
+
+    .el-checkbox__label { color: var(--text-primary) !important; font-size: 12px !important; }
+
+    /* scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg-primary); }
+    ::-webkit-scrollbar-thumb { background: #334; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #446; }
+
+    .no-select { color: var(--text-muted); text-align: center; padding: 40px; font-size: 13px; }
+
+    .count-badge {
+      background: #1a4a7a;
+      color: #7ec8ff;
+      padding: 1px 7px;
+      border-radius: 10px;
+      font-size: 11px;
+    }
+
+    /* ── Raw.load display ── */
+    .raw-load-display {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      width: 100%;
+    }
+
+    .raw-text-view {
+      font-family: var(--mono-font);
+      font-size: 11px;
+      color: #a8e6cf;
+      word-break: break-all;
+      white-space: pre-wrap;
+      max-height: 60px;
+      overflow: hidden;
+      line-height: 1.4;
+    }
+
+    .raw-hex-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 10px;
+      user-select: none;
+      background: none;
+      border: none;
+      padding: 0;
+    }
+
+    .raw-hex-toggle:hover { color: var(--accent-blue); }
+
+    .raw-hex-view {
+      font-family: var(--mono-font);
+      font-size: 10px;
+      color: #7ecfff;
+      word-break: break-all;
+      white-space: pre-wrap;
+      max-height: 40px;
+      overflow: hidden;
+      border-top: 1px solid #1e1e38;
+      padding-top: 2px;
+      margin-top: 2px;
+    }
+
+    /* ── Raw.load editor modal ── */
+    .raw-editor-modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.6);
+      z-index: 9000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .raw-editor-modal {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-accent);
+      border-radius: 6px;
+      width: 560px;
+      max-width: 90vw;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+
+    .raw-editor-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      border-radius: 6px 6px 0 0;
+    }
+
+    .raw-editor-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--accent-blue);
+      font-family: var(--mono-font);
+    }
+
+    .raw-editor-close {
+      background: none;
+      border: none;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 16px;
+      line-height: 1;
+      padding: 2px 6px;
+      border-radius: 3px;
+      transition: color 0.15s, background 0.15s;
+    }
+
+    .raw-editor-close:hover { color: var(--accent-red); background: rgba(231,76,60,0.12); }
+
+    .raw-editor-tabs {
+      display: flex;
+      padding: 8px 14px 0;
+      gap: 0;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .raw-tab-btn {
+      padding: 5px 16px;
+      border: none;
+      background: none;
+      cursor: pointer;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-family: var(--mono-font);
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      transition: color 0.15s;
+    }
+
+    .raw-tab-btn.active {
+      color: var(--accent-blue);
+      border-bottom-color: var(--accent-blue);
+      font-weight: 600;
+    }
+
+    .raw-tab-btn:hover:not(.active) { color: var(--text-primary); }
+
+    .raw-editor-body {
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .raw-editor-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    .raw-editor-textarea {
+      width: 100%;
+      height: 150px;
+      background: #0a0a18;
+      border: 1px solid var(--border-accent);
+      border-radius: 4px;
+      color: var(--text-primary);
+      font-family: var(--mono-font);
+      font-size: 12px;
+      padding: 8px;
+      outline: none;
+      resize: vertical;
+      line-height: 1.5;
+    }
+
+    .raw-editor-textarea:focus {
+      border-color: var(--accent-blue);
+      box-shadow: 0 0 0 2px rgba(77,157,224,0.15);
+    }
+
+    .raw-editor-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 10px 14px;
+      background: var(--bg-card);
+      border-top: 1px solid var(--border-color);
+      border-radius: 0 0 6px 6px;
+    }
+
+    .raw-editor-btn {
+      padding: 4px 14px;
+      border-radius: 4px;
+      border: 1px solid;
+      cursor: pointer;
+      font-size: 12px;
+      font-family: inherit;
+      transition: background 0.15s;
+    }
+
+    .raw-editor-btn-cancel {
+      background: transparent;
+      border-color: var(--border-accent);
+      color: var(--text-secondary);
+    }
+
+    .raw-editor-btn-cancel:hover {
+      background: var(--bg-hover);
+    }
+
+    .raw-editor-btn-confirm {
+      background: #1a4a7a;
+      border-color: #2a6aaa;
+      color: #c8d3e6;
+      font-weight: 600;
+    }
+
+    .raw-editor-btn-confirm:hover {
+      background: #235a90;
+    }
+
+    /* ── Tab bar ── */
+    #tab-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 0;
+      padding: 0 12px;
+      background: var(--bg-secondary);
+      border-bottom: 2px solid var(--border-color);
+      flex-shrink: 0;
+      height: 36px;
+    }
+
+    .tab-btn {
+      padding: 0 20px;
+      height: 34px;
+      border: none;
+      background: #1a1a2e;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-family: 'Segoe UI', sans-serif;
+      font-weight: 500;
+      cursor: pointer;
+      border-radius: 4px 4px 0 0;
+      border: 1px solid transparent;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -2px;
+      transition: color 0.15s, background 0.15s;
+      letter-spacing: 0.3px;
+      user-select: none;
+      position: relative;
+    }
+
+    .tab-btn:hover:not(.active) {
+      color: var(--text-primary);
+      background: #1f1f35;
+    }
+
+    .tab-btn.active {
+      background: var(--bg-panel);
+      color: var(--text-primary);
+      font-weight: 600;
+      border-color: var(--border-color) var(--border-color) var(--bg-panel);
+      border-bottom-color: var(--accent-blue);
+    }
+
+    /* ── Tab content areas ── */
+    .tab-content {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .tab-content.active {
+      display: flex;
+    }
+
+    /* ── Free Send Tab layout (Burp Repeater style) ── */
+    #free-send-tab {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+      background: var(--bg-primary);
+    }
+
+    #free-send-tab.active {
+      display: flex;
+    }
+
+    .fs-main-area {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+      min-height: 0;
+      gap: 0;
+    }
+
+    .fs-left {
+      width: 50%;
+      min-width: 260px;
+      display: flex;
+      flex-direction: column;
+      border-right: 2px solid var(--border-color);
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .fs-right {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .fs-panel-header {
+      padding: 6px 10px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+    }
+
+    .fs-placeholder {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-style: italic;
+    }
+
+    .fs-history {
+      height: 140px;
+      min-height: 30px;
+      border-top: 2px solid var(--border-color);
+      background: var(--bg-secondary);
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .fs-history-header {
+      padding: 4px 10px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      flex-shrink: 0;
+      height: 26px;
+      display: flex;
+      align-items: center;
+    }
+
+    .fs-history-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+    /* ── Free Send Request Form ── */
+    .fs-request-form {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .fs-form-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .fs-form-row.inline {
+      flex-direction: row;
+      gap: 10px;
+    }
+
+    .fs-form-row.inline .fs-form-group {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .fs-form-label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+      letter-spacing: 0.3px;
+    }
+
+    .fs-form-input,
+    .fs-form-select,
+    .fs-form-textarea {
+      width: 100%;
+      background: var(--bg-card);
+      border: 1px solid var(--border-accent);
+      border-radius: 4px;
+      color: var(--text-primary);
+      font-family: var(--mono-font);
+      font-size: 12px;
+      padding: 6px 8px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    .fs-form-input:focus,
+    .fs-form-select:focus,
+    .fs-form-textarea:focus {
+      border-color: var(--accent-blue);
+    }
+
+    .fs-form-textarea {
+      resize: vertical;
+      min-height: 140px;
+      line-height: 1.5;
+      flex: 1;
+    }
+
+    .fs-hex-preview {
+      font-family: var(--mono-font);
+      font-size: 10px;
+      color: var(--text-muted);
+      word-break: break-all;
+      min-height: 16px;
+      line-height: 1.4;
+    }
+
+    .fs-send-btn {
+      width: 100%;
+      padding: 8px;
+      border: none;
+      border-radius: 4px;
+      background: #4CAF50;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 4px;
+    }
+
+    .fs-send-btn:hover { background: #43a047; }
+    .fs-send-btn:disabled {
+      background: #2a5a2a;
+      color: #88aa88;
+      cursor: not-allowed;
+    }
+
+    /* ── Free Send Response ── */
+    .fs-response-content {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    .fs-response-status {
+      padding: 6px 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .fs-status-ok { color: var(--accent-green); }
+    .fs-status-err { color: var(--accent-red); }
+    .fs-status-info { color: var(--accent-blue); }
+
+    .fs-response-body {
+      flex: 1;
+      background: #0a0a18;
+      border: 1px solid var(--border-color);
+      border-radius: 4px;
+      padding: 10px;
+      font-family: var(--mono-font);
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: var(--text-primary);
+    }
+
+    .fs-response-empty {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-style: italic;
+    }
+
+    .fs-hex-fold {
+      margin-top: 8px;
+      border-top: 1px solid var(--border-color);
+      padding-top: 8px;
+      flex-shrink: 0;
+    }
+
+    .fs-hex-toggle-btn {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      font-size: 11px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding: 0;
+    }
+
+    .fs-hex-toggle-btn:hover { color: var(--accent-blue); }
+
+    .fs-hex-content {
+      margin-top: 6px;
+      font-family: var(--mono-font);
+      font-size: 11px;
+      color: #7ecfff;
+      white-space: pre-wrap;
+      word-break: break-all;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    /* ── Free Send History ── */
+    .fs-history-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0;
+      display: block;
+    }
+
+    .fs-history-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono-font);
+      font-size: 11px;
+    }
+
+    .fs-history-table th {
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      padding: 5px 8px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-accent);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+    }
+
+    .fs-history-table td {
+      padding: 5px 8px;
+      border-bottom: 1px solid #1e1e38;
+      color: var(--text-primary);
+      cursor: pointer;
+    }
+
+    .fs-history-table tbody tr:nth-child(odd) { background: rgba(255,255,255,0.02); }
+    .fs-history-table tbody tr:hover { background: var(--bg-hover); }
+
+    .fs-history-status-ok { color: var(--accent-green); }
+    .fs-history-status-err { color: var(--accent-red); }
+
+    .fs-history-empty {
+      padding: 20px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .fs-clear-btn {
+      background: none;
+      border: 1px solid var(--border-accent);
+      color: var(--text-muted);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 3px;
+      cursor: pointer;
+      transition: color 0.15s, border-color 0.15s;
+    }
+
+    .fs-clear-btn:hover {
+      color: var(--accent-red);
+      border-color: var(--accent-red);
+    }
+  </style>
+</head>
+<body>
+
+<div id="app">
+
+  <!-- ══ Toolbar ══ -->
+  <div id="toolbar">
+    <span class="brand">⚡ SCAPY SENDER</span>
+
+    <el-button size="small" type="primary" @click="triggerUpload" :loading="uploading">
+      <span>📂 导入 PCAP</span>
+    </el-button>
+    <input ref="fileInput" type="file" accept=".pcap,.pcapng" style="display:none" @change="onFileChange" />
+
+    <el-select v-model="selectedIface" placeholder="选择网卡" size="small" style="width:210px">
+      <el-option v-for="i in interfaces" :key="i.name" :label="i.label" :value="i.name" />
+    </el-select>
+
+    <el-button size="small" type="warning" :disabled="checkedIds.length===0" @click="openBatchEdit">
+      ✏️ 批量编辑 <span v-if="checkedIds.length" class="count-badge" style="margin-left:4px">{{checkedIds.length}}</span>
+    </el-button>
+
+    <el-button size="small" type="success" :disabled="checkedIds.length===0" @click="confirmBatchSend">
+      🚀 批量发送 <span v-if="checkedIds.length" class="count-badge" style="margin-left:4px">{{checkedIds.length}}</span>
+    </el-button>
+
+    <div style="flex:1"></div>
+    <span style="color:var(--text-muted);font-size:11px;font-family:var(--mono-font)">
+      {{packets.length}} packets
+    </span>
+  </div>
+
+  <!-- ══ Tab Bar ══ -->
+  <div id="tab-bar">
+    <button class="tab-btn active" id="tab-btn-packets" onclick="switchToTab('packets')">📄 数据包列表</button>
+    <button class="tab-btn" id="tab-btn-freesend" onclick="switchToTab('freesend')">📡 自由发送</button>
+  </div>
+
+  <!-- ══ Tab1: 数据包列表 ══ -->
+  <div id="tab-packets" class="tab-content active">
+
+  <!-- ══ Main ══ -->
+  <div id="main">
+
+    <!-- Left: packet list -->
+    <div id="left-panel">
+      <div class="panel-header">
+        <span>PACKET LIST</span>
+        <span>
+          <el-checkbox v-model="selectAll" @change="toggleSelectAll" size="small" style="margin-right:4px">全选</el-checkbox>
+        </span>
+      </div>
+      <div class="packet-table-wrap">
+        <table class="packet-table">
+          <thead>
+            <tr>
+              <th style="width:28px"></th>
+              <th style="width:36px">#</th>
+              <th style="width:60px">Proto</th>
+              <th>Src IP</th>
+              <th>Dst IP</th>
+              <th style="width:50px">SPort</th>
+              <th style="width:50px">DPort</th>
+              <th style="width:44px">Len</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-if="packets.length===0">
+              <td colspan="8" class="no-select">请导入 PCAP 文件</td>
+            </tr>
+            <tr
+              v-for="pkt in packets"
+              :key="pkt.id"
+              :class="{selected: selectedId===pkt.id}"
+              @click="selectPacket(pkt)"
+              @contextmenu="onPacketContextMenu($event, pkt.id)"
+            >
+              <td @click.stop>
+                <el-checkbox :model-value="checkedIds.includes(pkt.id)" @change="toggleCheck(pkt.id)" size="small" />
+              </td>
+              <td>{{pkt.index}}</td>
+              <td><span :class="protoCls(pkt.proto)" class="proto-badge">{{pkt.proto}}</span></td>
+              <td>{{pkt.src_ip||'—'}}</td>
+              <td>{{pkt.dst_ip||'—'}}</td>
+              <td>{{pkt.src_port||'—'}}</td>
+              <td>{{pkt.dst_port||'—'}}</td>
+              <td>{{pkt.length}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Right: detail -->
+    <div id="right-panel">
+      <div class="panel-header">
+        <span>PACKET DETAIL
+          <span v-if="detail" style="color:var(--accent-blue);margin-left:8px">#{{detail.index}} · {{detail.proto}}</span>
+        </span>
+      </div>
+
+      <div v-if="!detail" class="no-select" style="margin-top:60px">← 点击左侧数据包查看详情</div>
+
+      <template v-if="detail">
+        <div class="detail-wrap">
+
+          <!-- layers -->
+          <div v-for="layer in detail.layers" :key="layer.name" class="layer-block">
+            <div class="layer-title" @click="toggleLayer(layer.name)">
+              <span>{{ layerIcon(layer.name) }} {{ layer.name }}</span>
+              <span style="font-size:11px;color:var(--text-muted)">{{ collapsedLayers.has(layer.name) ? '▶' : '▼' }}</span>
+            </div>
+            <div class="layer-body" v-show="!collapsedLayers.has(layer.name)">
+              <div v-for="field in layer.fields" :key="field.name"
+                :class="['field-row', isEditableField(layer.name, field.name) ? 'editable' : '']">
+                <div class="field-name">{{field.name}}</div>
+                <div class="field-value">
+                  <!-- Raw.load special display -->
+                  <template v-if="layer.name==='Raw' && field.name==='load' && field._hexVal">
+                    <div class="raw-load-display">
+                      <div class="raw-text-view" :title="field._textVal">{{field._textVal}}</div>
+                      <button class="raw-hex-toggle" @click.stop="field._showHex=!field._showHex">
+                        <span>{{field._showHex ? '▲' : '▼'}}</span> HEX
+                      </button>
+                      <div class="raw-hex-view" v-if="field._showHex">{{field._hexVal}}</div>
+                    </div>
+                  </template>
+                  <!-- Normal field display -->
+                  <template v-else>
+                    <input
+                      v-if="editingField===`${layer.name}.${field.name}`"
+                      :value="field.value"
+                      @input="field.value=$event.target.value"
+                      @blur="stopEdit"
+                      @keydown.enter="stopEdit"
+                      @keydown.esc="cancelEdit(layer.name,field)"
+                      v-focus
+                    />
+                    <span
+                      v-else
+                      class="val-display"
+                      @dblclick="isEditableField(layer.name, field.name) && startEdit(layer.name, field)"
+                      :title="isEditableField(layer.name, field.name) ? '双击或点击铅笔图标编辑' : field.value"
+                    >{{field.value}}</span>
+                  </template>
+                </div>
+                <button
+                  v-if="isEditableField(layer.name, field.name) && editingField!==`${layer.name}.${field.name}`"
+                  class="field-edit-icon"
+                  @click="startEdit(layer.name, field)"
+                  title="编辑此字段"
+                >&#9998;</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Hex dump -->
+          <div class="hex-block" v-if="detail.hex">
+            <div class="hex-title">HEX DUMP</div>
+            <div class="hex-content">
+              <div v-for="(line, i) in detail.hex" :key="i" class="hex-line">
+                <span class="hex-offset">{{line.offset}}</span>
+                <span class="hex-bytes">{{line.bytes}}</span>
+                <span class="hex-ascii">{{line.ascii}}</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="detail-actions">
+          <el-button
+            size="small"
+            class="save-btn-highlight"
+            @click="saveDetail"
+            :loading="saving"
+            style="min-width:90px"
+          >💾 保存修改</el-button>
+          <el-button size="small" type="success" @click="confirmSendOne" :loading="sending">▶ 发送此包</el-button>
+          <span class="edit-hint">鼠标悬停字段可见铅笔图标 · 双击或点击修改 · Enter确认 / Esc取消</span>
+        </div>
+      </template>
+    </div>
+
+  </div>
+
+  <!-- ══ Log panel ══ -->
+  <div id="log-panel" :class="{collapsed: logCollapsed}">
+    <div id="log-resize-handle" @mousedown="startLogResize"></div>
+    <div class="log-header">
+      <div class="log-header-left">
+        <button class="log-collapse-btn" @click="toggleLogCollapse" :title="logCollapsed ? '展开日志面板' : '折叠日志面板'">
+          {{ logCollapsed ? '▲' : '▼' }}
+        </button>
+        <span>OPERATION LOG</span>
+        <span v-if="logs.length" style="color:var(--accent-blue);font-size:10px">({{logs.length}})</span>
+      </div>
+      <el-button size="small" text style="color:var(--text-muted);font-size:11px" @click="clearLog" v-show="!logCollapsed">清空</el-button>
+    </div>
+    <div id="log-content" ref="logEl">
+      <div v-for="(entry, i) in logs" :key="i" :class="['log-entry','log-'+entry.level]">
+        <span style="color:var(--text-muted)">[{{entry.time}}]</span> {{entry.msg}}
+      </div>
+    </div>
+  </div>
+
+  </div><!-- end #tab-packets -->
+
+  <!-- ══ 右键上下文菜单 ══ -->
+  <div id="context-menu"
+    v-show="ctxMenuVisible"
+    :style="{left: ctxMenuX+'px', top: ctxMenuY+'px'}"
+    @click.stop
+  >
+    <div class="ctx-item" @click="ctxSendToFreeSend">📡 发送到自由发送</div>
+    <div class="ctx-item" @click="ctxCopyPacket">📋 复制包信息</div>
+  </div>
+
+  <!-- ══ Tab2: 自由发送 ══ -->
+  <div id="tab-freesend" class="tab-content">
+
+    <!-- 主区域：左右分栏 -->
+    <div class="fs-main-area">
+
+      <!-- 左侧：请求编辑区 -->
+      <div class="fs-left">
+        <div class="fs-panel-header">
+          <span>REQUEST</span>
+        </div>
+        <div class="fs-request-form">
+          <div class="fs-form-row inline">
+            <div class="fs-form-group">
+              <label class="fs-form-label">目标地址</label>
+              <input id="fs-dst-ip" class="fs-form-input" v-model="fsDstIp" placeholder="192.168.1.1" />
+            </div>
+            <div class="fs-form-group">
+              <label class="fs-form-label">端口</label>
+              <input id="fs-dst-port" class="fs-form-input" v-model.number="fsDstPort" type="number" placeholder="8888" />
+            </div>
+          </div>
+          <div class="fs-form-row">
+            <label class="fs-form-label">协议</label>
+            <select id="fs-protocol" class="fs-form-select" v-model="fsProtocol">
+              <option value="TCP">TCP</option>
+              <option value="UDP">UDP</option>
+            </select>
+          </div>
+          <div class="fs-form-row" style="flex:1;display:flex;flex-direction:column;min-height:140px;">
+            <label class="fs-form-label">载荷 (Payload)</label>
+            <textarea id="fs-payload" class="fs-form-textarea" v-model="fsPayload" placeholder="GET / HTTP/1.1&#10;Host: example.com&#10;&#10;" style="flex:1;"></textarea>
+          </div>
+          <div class="fs-form-row">
+            <div class="fs-hex-preview">HEX: {{fsHexPreview || '—'}}</div>
+          </div>
+          <div class="fs-form-row">
+            <button class="fs-send-btn" :disabled="fsSending" @click="doFreeSend">
+              <span v-if="fsSending">⏳ 发送中...</span>
+              <span v-else>▶ Send</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧：响应显示区 -->
+      <div class="fs-right">
+        <div class="fs-panel-header">
+          <span>RESPONSE</span>
+        </div>
+        <div v-if="!fsResponse" class="fs-response-empty">
+          发送后响应将显示在此处
+        </div>
+        <div v-else class="fs-response-content">
+          <div class="fs-response-status">
+            <span :class="fsResponse.error ? 'fs-status-err' : (fsResponse.ok ? 'fs-status-ok' : 'fs-status-info')">
+              {{fsResponse.error ? '✖ 错误' : (fsResponse.ok ? '✔ 发送成功' : 'ℹ 已连接')}}
+            </span>
+            <span style="color:var(--text-muted);margin-left:auto;">
+              发送: {{fsResponse.sent || fsResponse.payload_sent_bytes || 0}} bytes
+            </span>
+          </div>
+          <div v-if="fsResponse.error" class="fs-response-body" style="color:var(--accent-red);">
+            {{fsResponse.error}}
+          </div>
+          <template v-else>
+            <div class="fs-response-body">
+              {{fsResponse.response?.text || fsResponse.message || '无响应内容'}}
+            </div>
+            <div class="fs-hex-fold" v-if="fsResponse.response?.hex">
+              <button class="fs-hex-toggle-btn" @click="fsShowRespHex = !fsShowRespHex">
+                <span>{{fsShowRespHex ? '▲' : '▼'}}</span> HEX
+              </button>
+              <div v-if="fsShowRespHex" class="fs-hex-content">{{fsResponse.response.hex}}</div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- 底部：发送历史 -->
+    <div class="fs-history">
+      <div class="fs-history-header" style="justify-content:space-between;">
+        <span>⏱ SEND HISTORY</span>
+        <button class="fs-clear-btn" @click="fsClearHistory" v-if="fsSendHistory.length">清除历史</button>
+      </div>
+      <div class="fs-history-body">
+        <table class="fs-history-table" v-if="fsSendHistory.length">
+          <thead>
+            <tr>
+              <th style="width:70px">时间</th>
+              <th>目标</th>
+              <th style="width:50px">协议</th>
+              <th style="width:70px">字节数</th>
+              <th style="width:60px">状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(item, idx) in fsSendHistory" :key="idx" @click="fsLoadHistory(item)" title="点击回填到请求区">
+              <td>{{item.time}}</td>
+              <td>{{item.target}}</td>
+              <td><span :class="protoCls(item.protocol)" class="proto-badge">{{item.protocol}}</span></td>
+              <td>{{item.bytes}}</td>
+              <td :class="item.status==='成功'?'fs-history-status-ok':'fs-history-status-err'">{{item.status}}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-else class="fs-history-empty">暂无发送记录</div>
+      </div>
+    </div>
+
+  </div><!-- end #tab-freesend -->
+
+  <!-- ══ Batch Edit Dialog ══ -->
+  <el-dialog v-model="batchEditVisible" title="批量编辑" width="460px" :close-on-click-modal="false">
+    <el-form label-width="90px" size="small">
+      <el-form-item label="目标字段">
+        <el-select v-model="batchField" placeholder="选择字段" style="width:100%">
+          <el-option label="src_ip — 源IP" value="src_ip" />
+          <el-option label="dst_ip — 目标IP" value="dst_ip" />
+          <el-option label="src_port — 源端口" value="src_port" />
+          <el-option label="dst_port — 目标端口" value="dst_port" />
+          <el-option label="ttl — TTL" value="ttl" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="新值">
+        <el-input v-model="batchValue" placeholder="输入新值" />
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button size="small" @click="batchEditVisible=false">取消</el-button>
+      <el-button size="small" type="primary" @click="doBatchEdit" :loading="batchSaving">应用</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- ══ Send Confirm Dialog ══ -->
+  <el-dialog v-model="sendDialogVisible" :title="sendDialogTitle" width="380px" :close-on-click-modal="false">
+    <div style="color:var(--text-primary);font-size:13px;line-height:1.8">
+      <div>网卡: <span style="color:var(--accent-blue)">{{selectedIface||'未选择'}}</span></div>
+      <div>数据包数量: <span style="color:var(--accent-green)">{{pendingSendIds.length}}</span></div>
+    </div>
+    <div style="margin-top:14px">
+      <el-checkbox v-model="useTcpMode" size="small">使用 TCP 连接模式 (send/tcp)</el-checkbox>
+    </div>
+    <template #footer>
+      <el-button size="small" @click="sendDialogVisible=false">取消</el-button>
+      <el-button size="small" type="success" @click="doSend" :loading="sending">确认发送</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- ══ Raw Load Editor Modal ══ -->
+  <teleport to="body">
+    <div class="raw-editor-modal-mask" v-if="rawEditorVisible" @click.self="rawEditorCancel">
+      <div class="raw-editor-modal">
+        <div class="raw-editor-header">
+          <span class="raw-editor-title">&#128230; Raw.load 编辑器</span>
+          <button class="raw-editor-close" @click="rawEditorCancel">&#10005;</button>
+        </div>
+        <div class="raw-editor-tabs">
+          <button class="raw-tab-btn" :class="{active: rawEditorTab==='text'}" @click="switchRawTab('text')">文本模式</button>
+          <button class="raw-tab-btn" :class="{active: rawEditorTab==='hex'}" @click="switchRawTab('hex')">Hex 模式</button>
+        </div>
+        <div class="raw-editor-body">
+          <div class="raw-editor-hint" v-if="rawEditorTab==='text'">
+            直接输入可读文本，支持转义序列：<code style="color:#7ecfff">\r\n</code>、<code style="color:#7ecfff">\n</code>、<code style="color:#7ecfff">\t</code>、<code style="color:#7ecfff">\x41</code>等。保存后自动转为Hex提交。
+          </div>
+          <div class="raw-editor-hint" v-else>
+            直接编辑十六进制字符串，如 <code style="color:#7ecfff">474554202f...</code>。字符串长度必须为偶数。
+          </div>
+          <textarea
+            class="raw-editor-textarea"
+            v-model="rawEditorContent"
+            :placeholder="rawEditorTab==='text' ? 'GET / HTTP/1.1\\r\\nHost: example.com\\r\\n\\r\\n' : '474554202f20485454502f312e31...'"
+            spellcheck="false"
+            ref="rawTextareaRef"
+          ></textarea>
+          <div v-if="rawEditorError" style="color:var(--accent-red);font-size:11px;">{{rawEditorError}}</div>
+        </div>
+        <div class="raw-editor-footer">
+          <button class="raw-editor-btn raw-editor-btn-cancel" @click="rawEditorCancel">取消</button>
+          <button class="raw-editor-btn raw-editor-btn-confirm" @click="rawEditorConfirm">确认</button>
+        </div>
+      </div>
+    </div>
+  </teleport>
+
+</div>
+
+<script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+<script src="https://unpkg.com/element-plus/dist/index.full.min.js"></script>
+<script>
+const { createApp, ref, reactive, computed, nextTick, onMounted } = Vue;
+
+createApp({
+  setup() {
+    // ── state ──
+    const packets      = ref([]);
+    const selectedId   = ref(null);
+    const detail       = ref(null);
+    const checkedIds   = ref([]);
+    const selectAll    = ref(false);
+    const interfaces   = ref([]);
+    const selectedIface= ref('');
+    const logs         = ref([]);
+    const logEl        = ref(null);
+    const fileInput    = ref(null);
+
+    const uploading    = ref(false);
+    const saving       = ref(false);
+    const sending      = ref(false);
+    const batchSaving  = ref(false);
+
+    const collapsedLayers = reactive(new Set());
+    const editingField = ref('');
+    const editBackup   = ref('');
+    const pendingEdits = ref(new Map()); // key: "Layer.field", value: new value
+
+    // Raw.load editor state
+    const rawEditorVisible = ref(false);
+    const rawEditorTab     = ref('text'); // 'text' | 'hex'
+    const rawEditorContent = ref('');
+    const rawEditorError   = ref('');
+    const rawEditorField   = ref(null);  // reference to the field object being edited
+    const rawTextareaRef   = ref(null);
+
+    // ── Context Menu state ──
+    const ctxMenuVisible   = ref(false);
+    const ctxMenuX         = ref(0);
+    const ctxMenuY         = ref(0);
+    const ctxTargetPktId   = ref(null);
+
+    // ── Free Send state ──
+    const fsPayload      = ref('');
+    const fsDstIp        = ref('');
+    const fsDstPort      = ref(null);
+    const fsProtocol     = ref('TCP');
+    const fsSending      = ref(false);
+    const fsResponse     = ref(null);
+    const fsSendHistory  = ref([]);
+    const fsShowRespHex  = ref(false);
+
+    // 实时 hex 预览 (computed)
+    const fsHexPreview = computed(() => {
+      const text = fsPayload.value;
+      if (!text) return '';
+      let hex = '';
+      for (let i = 0; i < text.length; i++) {
+        hex += text.charCodeAt(i).toString(16).padStart(2, '0');
+      }
+      return hex.length > 80 ? hex.slice(0, 80) + '...' : hex;
+    });
+
+    // ── Raw load helpers ──
+    // Decode hex string to display text (escape non-printable chars)
+    function hexToDisplayText(hex) {
+      let result = '';
+      for (let i = 0; i < hex.length; i += 2) {
+        const byte = parseInt(hex.slice(i, i + 2), 16);
+        if (byte === 0x0d) result += '\\r';
+        else if (byte === 0x0a) result += '\\n';
+        else if (byte === 0x09) result += '\\t';
+        else if (byte === 0x00) result += '\\x00';
+        else if (byte < 0x20 || byte === 0x7f) result += `\\x${byte.toString(16).padStart(2,'0')}`;
+        else result += String.fromCharCode(byte);
+      }
+      return result;
+    }
+
+    // Convert display text (with escape sequences) back to hex string
+    function textToHex(text) {
+      let hex = '';
+      let i = 0;
+      while (i < text.length) {
+        if (text[i] === '\\' && i + 1 < text.length) {
+          const next = text[i + 1];
+          if (next === 'r') { hex += '0d'; i += 2; }
+          else if (next === 'n') { hex += '0a'; i += 2; }
+          else if (next === 't') { hex += '09'; i += 2; }
+          else if (next === '\\') { hex += '5c'; i += 2; }
+          else if (next === 'x' && i + 3 < text.length) {
+            const code = text.slice(i + 2, i + 4);
+            if (/^[0-9a-fA-F]{2}$/.test(code)) {
+              hex += code.toLowerCase();
+              i += 4;
+            } else {
+              hex += '5c' + next.charCodeAt(0).toString(16).padStart(2,'0');
+              i += 2;
+            }
+          } else {
+            hex += '5c';
+            i += 1;
+          }
+        } else {
+          hex += text.charCodeAt(i).toString(16).padStart(2,'0');
+          i++;
+        }
+      }
+      return hex;
+    }
+
+    // Validate hex string
+    function isValidHex(hex) {
+      return hex.length % 2 === 0 && /^[0-9a-fA-F]*$/.test(hex);
+    }
+
+    // Open Raw.load editor modal
+    function openRawEditor(field) {
+      rawEditorField.value = field;
+      rawEditorTab.value = 'text';
+      rawEditorError.value = '';
+      // populate textarea with decoded text from _hexVal
+      rawEditorContent.value = field._hexVal ? hexToDisplayText(field._hexVal) : '';
+      rawEditorVisible.value = true;
+      nextTick(() => { if (rawTextareaRef.value) rawTextareaRef.value.focus(); });
+    }
+
+    function switchRawTab(tab) {
+      rawEditorError.value = '';
+      if (tab === rawEditorTab.value) return;
+      // convert content when switching tabs
+      if (rawEditorTab.value === 'text' && tab === 'hex') {
+        // text -> hex
+        rawEditorContent.value = textToHex(rawEditorContent.value);
+      } else if (rawEditorTab.value === 'hex' && tab === 'text') {
+        // hex -> text
+        const hex = rawEditorContent.value.trim().replace(/\s/g, '');
+        if (!isValidHex(hex)) {
+          rawEditorError.value = 'Hex 字符串格式无效（长度须为偶数且只含0-9a-fA-F）';
+          return;
+        }
+        rawEditorContent.value = hexToDisplayText(hex);
+      }
+      rawEditorTab.value = tab;
+      nextTick(() => { if (rawTextareaRef.value) rawTextareaRef.value.focus(); });
+    }
+
+    function rawEditorCancel() {
+      rawEditorVisible.value = false;
+      rawEditorField.value = null;
+      rawEditorContent.value = '';
+      rawEditorError.value = '';
+    }
+
+    function rawEditorConfirm() {
+      rawEditorError.value = '';
+      let finalHex = '';
+      if (rawEditorTab.value === 'text') {
+        finalHex = textToHex(rawEditorContent.value);
+      } else {
+        finalHex = rawEditorContent.value.trim().replace(/\s/g, '').toLowerCase();
+        if (!isValidHex(finalHex)) {
+          rawEditorError.value = 'Hex 字符串格式无效（长度须为偶数且只含0-9a-fA-F）';
+          return;
+        }
+      }
+      const field = rawEditorField.value;
+      if (field) {
+        const oldHex = field._hexVal || '';
+        field._hexVal = finalHex;
+        field._textVal = hexToDisplayText(finalHex);
+        field.value = finalHex; // the value submitted to backend is hex
+        if (finalHex !== oldHex) {
+          pendingEdits.value.set('Raw.load', finalHex);
+        }
+      }
+      rawEditorVisible.value = false;
+      rawEditorField.value = null;
+    }
+
+    // editable field whitelist
+    const EDITABLE_FIELDS = {
+      IP:  ['src', 'dst', 'ttl'],
+      IPv6:['src', 'dst'],
+      TCP: ['sport', 'dport', 'seq', 'ack'],
+      UDP: ['sport', 'dport'],
+      Raw: ['load'],
+      Ethernet: ['src', 'dst'],
+    };
+
+    function isEditableField(layerName, fieldName) {
+      if (!EDITABLE_FIELDS[layerName]) return false;
+      return EDITABLE_FIELDS[layerName].includes(fieldName);
+    }
+
+    // log panel collapse & resize
+    const logCollapsed = ref(false);
+    function toggleLogCollapse() {
+      logCollapsed.value = !logCollapsed.value;
+    }
+
+    function startLogResize(e) {
+      e.preventDefault();
+      const panel = document.getElementById('log-panel');
+      const startY = e.clientY;
+      const startH = panel.offsetHeight;
+      document.body.style.userSelect = 'none';
+      function onMove(ev) {
+        const delta = startY - ev.clientY;
+        const newH = Math.max(60, Math.min(window.innerHeight * 0.7, startH + delta));
+        panel.style.height = newH + 'px';
+        panel.style.transition = 'none';
+      }
+      function onUp() {
+        document.body.style.userSelect = '';
+        panel.style.transition = '';
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      }
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    }
+
+    const batchEditVisible = ref(false);
+    const batchField   = ref('');
+    const batchValue   = ref('');
+
+    const sendDialogVisible = ref(false);
+    const sendDialogTitle   = ref('发送确认');
+    const pendingSendIds    = ref([]);
+    const useTcpMode        = ref(false);
+
+    // ── logging ──
+    function addLog(level, msg) {
+      const now = new Date();
+      const time = now.toTimeString().slice(0, 8);
+      logs.value.push({ level, msg, time });
+      nextTick(() => {
+        if (logEl.value) logEl.value.scrollTop = logEl.value.scrollHeight;
+      });
+    }
+    function clearLog() { logs.value = []; }
+
+    // ── API helpers ──
+    async function api(method, url, body) {
+      const opts = { method, headers: {} };
+      if (body) {
+        if (body instanceof FormData) {
+          opts.body = body;
+        } else {
+          opts.headers['Content-Type'] = 'application/json';
+          opts.body = JSON.stringify(body);
+        }
+      }
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        const txt = await res.text();
+        throw new Error(`HTTP ${res.status}: ${txt}`);
+      }
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) return res.json();
+      return res.text();
+    }
+
+    // ── interfaces ──
+    async function loadInterfaces() {
+      try {
+        const data = await api('GET', '/api/interfaces');
+        interfaces.value = (data.interfaces || []).map(i => ({
+          name: i.name || i,
+          label: i.description ? `${i.name} — ${i.description}` : (i.name || i)
+        }));
+        if (interfaces.value.length) selectedIface.value = interfaces.value[0].name;
+        addLog('info', `加载网卡列表: ${interfaces.value.length} 个`);
+      } catch (e) {
+        addLog('warn', `加载网卡失败: ${e.message}`);
+      }
+    }
+
+    // ── packets ──
+    async function loadPackets() {
+      try {
+        const data = await api('GET', '/api/packets');
+        packets.value = (data.packets || []).map((p, i) => ({
+          id: p.id,
+          index: p.index ?? (i + 1),
+          proto: p.proto || 'UNKNOWN',
+          src_ip: p.src_ip || '',
+          dst_ip: p.dst_ip || '',
+          src_port: p.src_port || '',
+          dst_port: p.dst_port || '',
+          length: p.length || 0
+        }));
+        addLog('ok', `已加载 ${packets.value.length} 个数据包`);
+      } catch (e) {
+        addLog('error', `加载数据包失败: ${e.message}`);
+      }
+    }
+
+    // ── upload ──
+    function triggerUpload() { fileInput.value && fileInput.value.click(); }
+
+    async function onFileChange(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      uploading.value = true;
+      addLog('info', `正在上传: ${file.name}`);
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await api('POST', '/api/upload', fd);
+        addLog('ok', `上传成功: ${res.message || file.name}`);
+        await loadPackets();
+        selectedId.value = null;
+        detail.value = null;
+        checkedIds.value = [];
+      } catch (e) {
+        addLog('error', `上传失败: ${e.message}`);
+      } finally {
+        uploading.value = false;
+        e.target.value = '';
+      }
+    }
+
+    // ── select & detail ──
+    async function selectPacket(pkt) {
+      selectedId.value = pkt.id;
+      pendingEdits.value.clear(); // 切换包时清空未保存的编辑
+      editingField.value = '';
+      try {
+        const d = await api('GET', `/api/packets/${pkt.id}`);
+        detail.value = buildDetail(d);
+      } catch (e) {
+        addLog('error', `获取详情失败: ${e.message}`);
+      }
+    }
+
+    function buildDetail(raw) {
+      // raw expected: { id, index, proto, layers: [{name, fields:[{name,value}]}], raw_bytes }
+      const layers = (raw.layers || []).map(l => ({
+        name: l.name,
+        fields: (l.fields || []).map(f => {
+          const fieldObj = { name: f.name, value: String(f.value ?? ''), _showHex: false };
+          // Handle Raw.load bytes field: backend returns {type:'bytes', hex:'...', value:"b'..."}
+          if (l.name === 'Raw' && f.name === 'load') {
+            let hexVal = null;
+            if (f.value && typeof f.value === 'object' && f.value.type === 'bytes' && f.value.hex) {
+              hexVal = f.value.hex;
+            } else if (typeof f.value === 'string') {
+              // If it's already a plain hex string (all hex chars, even length)
+              const stripped = String(f.value).replace(/\s/g, '');
+              if (/^[0-9a-fA-F]+$/.test(stripped) && stripped.length % 2 === 0 && stripped.length > 4) {
+                hexVal = stripped;
+              }
+            }
+            if (hexVal) {
+              fieldObj._hexVal = hexVal.toLowerCase();
+              fieldObj._textVal = hexToDisplayText(hexVal.toLowerCase());
+              fieldObj.value = hexVal.toLowerCase();
+            }
+          }
+          return fieldObj;
+        })
+      }));
+      const hex = raw.raw_bytes ? buildHex(raw.raw_bytes) : null;
+      return { ...raw, layers, hex };
+    }
+
+    function buildHex(hexStr) {
+      // hexStr: hex string like "aabbcc..."
+      const bytes = [];
+      for (let i = 0; i < hexStr.length; i += 2) {
+        bytes.push(parseInt(hexStr.slice(i, i + 2), 16));
+      }
+      const lines = [];
+      for (let off = 0; off < bytes.length; off += 16) {
+        const chunk = bytes.slice(off, off + 16);
+        const offset = off.toString(16).padStart(4, '0').toUpperCase();
+        const byteStr = chunk.map(b => b.toString(16).padStart(2, '0').toUpperCase()).join(' ')
+                         .padEnd(47, ' ');
+        const ascii = chunk.map(b => (b >= 0x20 && b < 0x7f) ? String.fromCharCode(b) : '.').join('');
+        lines.push({ offset, bytes: byteStr, ascii });
+      }
+      return lines;
+    }
+
+    // ── layer collapse ──
+    function toggleLayer(name) {
+      if (collapsedLayers.has(name)) collapsedLayers.delete(name);
+      else collapsedLayers.add(name);
+    }
+
+    function layerIcon(name) {
+      const m = { Ethernet:'🔌', IP:'🌐', IPv6:'🌐', TCP:'🔗', UDP:'📡', ICMP:'📣', ARP:'🔍', Raw:'📦' };
+      return m[name] || '📋';
+    }
+
+    // ── field edit ──
+    function startEdit(layerName, field) {
+      // Raw.load: open modal editor instead of inline input
+      if (layerName === 'Raw' && field.name === 'load' && field._hexVal !== undefined) {
+        openRawEditor(field);
+        return;
+      }
+      editingField.value = `${layerName}.${field.name}`;
+      editBackup.value = field.value;
+    }
+    function stopEdit() {
+      // 将当前编辑的字段加入待提交集合
+      if (editingField.value && detail.value) {
+        const key = editingField.value;
+        const [lname, fname] = key.split('.', 2);
+        const layer = detail.value.layers.find(l => l.name === lname);
+        if (layer) {
+          const field = layer.fields.find(f => f.name === fname);
+          if (field && field.value !== editBackup.value) {
+            pendingEdits.value.set(key, field.value);
+          }
+        }
+      }
+      editingField.value = '';
+    }
+    function cancelEdit(layerName, field) {
+      field.value = editBackup.value;
+      editingField.value = '';
+    }
+
+    // ── save detail ──
+    async function saveDetail() {
+      if (!detail.value) return;
+      saving.value = true;
+      try {
+        // 如果当前正在编辑中，先提交当前字段
+        if (editingField.value) stopEdit();
+
+        const edits = {};
+        if (pendingEdits.value.size === 0) {
+          addLog('warn', '没有字段被修改，无需保存');
+          return;
+        }
+        pendingEdits.value.forEach((val, key) => {
+          edits[key] = val;
+        });
+        await api('PUT', `/api/packets/${detail.value.id}`, { edits });
+        pendingEdits.value.clear();
+        addLog('ok', `#${detail.value.index} 已保存 (修改了 ${Object.keys(edits).length} 个字段)`);
+        await loadPackets();
+        // 刷新详情显示
+        await selectPacket({ id: detail.value.id });
+      } catch (e) {
+        addLog('error', `保存失败: ${e.message}`);
+      } finally {
+        saving.value = false;
+      }
+    }
+
+    // ── send single ──
+    function confirmSendOne() {
+      if (!detail.value) return;
+      pendingSendIds.value = [detail.value.id];
+      sendDialogTitle.value = `发送 #${detail.value.index}`;
+      sendDialogVisible.value = true;
+    }
+
+    // ── send batch ──
+    function confirmBatchSend() {
+      if (checkedIds.value.length === 0) return;
+      pendingSendIds.value = [...checkedIds.value];
+      sendDialogTitle.value = `批量发送 (${checkedIds.value.length} 包)`;
+      sendDialogVisible.value = true;
+    }
+
+    async function doSend() {
+      if (!selectedIface.value) {
+        addLog('warn', '请先选择网卡');
+        return;
+      }
+      sending.value = true;
+      const endpoint = useTcpMode.value ? '/api/send/tcp' : '/api/send';
+      try {
+        const res = await api('POST', endpoint, {
+          ids: pendingSendIds.value,
+          interface: selectedIface.value
+        });
+        addLog('ok', `发送成功: ${res.message || JSON.stringify(res)}`);
+        sendDialogVisible.value = false;
+      } catch (e) {
+        addLog('error', `发送失败: ${e.message}`);
+      } finally {
+        sending.value = false;
+      }
+    }
+
+    // ── batch edit ──
+    function openBatchEdit() {
+      batchField.value = '';
+      batchValue.value = '';
+      batchEditVisible.value = true;
+    }
+
+    async function doBatchEdit() {
+      if (!batchField.value) { addLog('warn', '请选择要修改的字段'); return; }
+      batchSaving.value = true;
+      // 将简化字段名映射为 "Layer.field" 格式
+      const FIELD_MAP = {
+        src_ip:   'IP.src',
+        dst_ip:   'IP.dst',
+        src_port: 'TCP.sport',
+        dst_port: 'TCP.dport',
+        ttl:      'IP.ttl',
+      };
+      const mappedField = FIELD_MAP[batchField.value] || batchField.value;
+      try {
+        await api('PUT', '/api/packets/batch', {
+          ids: checkedIds.value,
+          edits: { [mappedField]: batchValue.value }
+        });
+        addLog('ok', `批量修改 ${checkedIds.value.length} 包 [${mappedField}=${batchValue.value}]`);
+        batchEditVisible.value = false;
+        await loadPackets();
+        if (detail.value && checkedIds.value.includes(detail.value.id)) {
+          await selectPacket({ id: detail.value.id });
+        }
+      } catch (e) {
+        addLog('error', `批量编辑失败: ${e.message}`);
+      } finally {
+        batchSaving.value = false;
+      }
+    }
+
+    // ── checkbox ──
+    function toggleCheck(id) {
+      const idx = checkedIds.value.indexOf(id);
+      if (idx === -1) checkedIds.value.push(id);
+      else checkedIds.value.splice(idx, 1);
+      selectAll.value = checkedIds.value.length === packets.value.length && packets.value.length > 0;
+    }
+
+    function toggleSelectAll(val) {
+      checkedIds.value = val ? packets.value.map(p => p.id) : [];
+    }
+
+    // ── Free Send methods ──
+    async function doFreeSend() {
+      const dst_ip   = fsDstIp.value.trim();
+      const dst_port = fsDstPort.value ? fsDstPort.value.toString().trim() : '';
+      const protocol = fsProtocol.value;
+      const payload  = fsPayload.value;
+
+      if (!dst_ip)   { addLog('warn', '自由发送：目标地址不能为空'); return; }
+      if (!dst_port) { addLog('warn', '自由发送：端口不能为空'); return; }
+
+      fsSending.value = true;
+      fsResponse.value = null;
+      fsShowRespHex.value = false;
+      try {
+        const resp = await fetch('/api/send/custom', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dst_ip, dst_port, protocol, payload })
+        });
+        const data = await resp.json();
+        // 添加到历史
+        fsSendHistory.value.unshift({
+          time: new Date().toLocaleTimeString(),
+          target: `${dst_ip}:${dst_port}`,
+          protocol,
+          bytes: data.payload_sent_bytes || 0,
+          status: data.error ? '失败' : '成功',
+          error: data.error || '',
+          params: { dst_ip, dst_port, protocol, payload }
+        });
+        if (fsSendHistory.value.length > 50) fsSendHistory.value.pop();
+
+        if (data.error) {
+          fsResponse.value = { ok: false, error: data.error };
+          addLog('error', `[自由发送] ${protocol} → ${dst_ip}:${dst_port} | ${data.error}`);
+        } else {
+          fsResponse.value = {
+            ok: true,
+            message: data.message || '发送成功',
+            sent: data.payload_sent_bytes ?? 0,
+            payload_sent_bytes: data.payload_sent_bytes ?? 0,
+            response: data.response ? {
+              length: data.response.length,
+              text: data.response.data_text || '',
+              hex: data.response.data_hex || ''
+            } : { length: 0, text: '', hex: '' }
+          };
+          addLog('ok', `[自由发送] ${protocol} → ${dst_ip}:${dst_port} | ${data.message || '发送成功'}`);
+        }
+      } catch (e) {
+        fsResponse.value = { ok: false, error: e.message };
+        addLog('error', `[自由发送] 异常: ${e.message}`);
+        // 错误也添加到历史
+        fsSendHistory.value.unshift({
+          time: new Date().toLocaleTimeString(),
+          target: `${dst_ip}:${dst_port}`,
+          protocol,
+          bytes: 0,
+          status: '失败',
+          error: e.message,
+          params: { dst_ip, dst_port, protocol, payload }
+        });
+        if (fsSendHistory.value.length > 50) fsSendHistory.value.pop();
+      } finally {
+        fsSending.value = false;
+      }
+    }
+
+    function fsLoadHistory(item) {
+      if (!item.params) return;
+      fsDstIp.value    = item.params.dst_ip || '';
+      fsDstPort.value  = item.params.dst_port || null;
+      fsProtocol.value = item.params.protocol || 'TCP';
+      fsPayload.value  = item.params.payload || '';
+      addLog('info', `已回填历史记录: ${item.target}`);
+    }
+
+    function fsClearHistory() {
+      fsSendHistory.value = [];
+      addLog('info', '发送历史已清除');
+    }
+
+    // ── proto class ──
+    function protoCls(proto) {
+      const m = { TCP:'proto-tcp', UDP:'proto-udp', ICMP:'proto-icmp', ARP:'proto-arp' };
+      return m[proto] || 'proto-other';
+    }
+
+    // ── Context Menu methods ──
+    function onPacketContextMenu(e, pktId) {
+      e.preventDefault();
+      ctxTargetPktId.value = pktId;
+      ctxMenuX.value = e.clientX;
+      ctxMenuY.value = e.clientY;
+      ctxMenuVisible.value = true;
+    }
+
+    function ctxSendToFreeSend() {
+      ctxMenuVisible.value = false;
+      const pkt = packets.value.find(p => p.id === ctxTargetPktId.value);
+      if (!pkt) return;
+      // pkt来自列表，已含 dst_ip/dst_port/proto；需从detail获取 Raw payload
+      const pktId = pkt.id;
+      // 先获取详情再填充
+      api('GET', `/api/packets/${pktId}`).then(d => {
+        const detail = buildDetail(d);
+        let dst_ip = pkt.dst_ip || '';
+        let dst_port = String(pkt.dst_port || '');
+        let protocol = 'TCP';
+        let payload = '';
+        if (detail && detail.layers) {
+          for (const layer of detail.layers) {
+            if (layer.name === 'TCP') {
+              protocol = 'TCP';
+              const f = layer.fields.find(f => f.name === 'dport');
+              if (f) dst_port = String(f.value);
+            }
+            if (layer.name === 'UDP') {
+              protocol = 'UDP';
+              const f = layer.fields.find(f => f.name === 'dport');
+              if (f) dst_port = String(f.value);
+            }
+            if (layer.name === 'Raw') {
+              const loadField = layer.fields.find(f => f.name === 'load');
+              if (loadField) {
+                // 辅助函数：将hex字符串转换为可读文本（真实换行符）
+                function hexToText(hex) {
+                  let text = '';
+                  for (let i = 0; i < hex.length; i += 2) {
+                    const byte = parseInt(hex.substr(i, 2), 16);
+                    if (byte >= 0x20 && byte <= 0x7e) {
+                      text += String.fromCharCode(byte);
+                    } else if (byte === 0x0d) {
+                      // \r\n -> 实际换行；单独\r -> 实际换行
+                      if (i + 2 < hex.length && hex.substr(i + 2, 2).toLowerCase() === '0a') {
+                        text += '\n';
+                        i += 2; // 跳过\n
+                      } else {
+                        text += '\n';
+                      }
+                    } else if (byte === 0x0a) {
+                      text += '\n';
+                    } else if (byte === 0x09) {
+                      text += '\t';
+                    } else {
+                      text += '\\x' + hex.substr(i, 2);
+                    }
+                  }
+                  return text;
+                }
+                // 判断是否为纯hex字符串（全0-9a-f，长度偶数）
+                function isPureHex(s) {
+                  return typeof s === 'string' && s.length > 0 && s.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(s);
+                }
+                // 处理Python repr格式：b'...'
+                function parsePythonRepr(s) {
+                  if (typeof s !== 'string') return null;
+                  const m = s.match(/^b'(.*)'$/s) || s.match(/^b"(.*)"$/s);
+                  if (!m) return null;
+                  // 处理Python转义序列
+                  return m[1]
+                    .replace(/\\r\\n/g, '\n')
+                    .replace(/\\r/g, '\n')
+                    .replace(/\\n/g, '\n')
+                    .replace(/\\t/g, '\t')
+                    .replace(/\\x([0-9a-fA-F]{2})/g, (_, h) => {
+                      const b = parseInt(h, 16);
+                      return (b >= 0x20 && b <= 0x7e) ? String.fromCharCode(b) : '\\x' + h;
+                    })
+                    .replace(/\\\\/g, '\\');
+                }
+
+                try {
+                  const val = loadField.value;
+                  if (val && typeof val === 'object' && val.hex) {
+                    // 格式1: {type:'bytes', hex:'...'}
+                    payload = hexToText(val.hex);
+                  } else if (isPureHex(val)) {
+                    // 格式2: 纯hex字符串
+                    payload = hexToText(val);
+                  } else if (typeof val === 'string') {
+                    // 格式3: Python repr字符串 b'...'
+                    const repr = parsePythonRepr(val);
+                    if (repr !== null) {
+                      payload = repr;
+                    } else {
+                      payload = val;
+                    }
+                  } else {
+                    payload = String(val || '');
+                  }
+                } catch(err) {
+                  payload = String(loadField.value || '');
+                }
+              }
+            }
+          }
+        }
+        window.sendToFreeSend(dst_ip, dst_port, protocol, payload);
+      }).catch(err => {
+        addLog('error', `获取包详情失败: ${err.message}`);
+      });
+    }
+
+    function ctxCopyPacket() {
+      ctxMenuVisible.value = false;
+      const pkt = packets.value.find(p => p.id === ctxTargetPktId.value);
+      if (pkt) {
+        navigator.clipboard.writeText(JSON.stringify(pkt, null, 2));
+        addLog('ok', `已复制包 #${pkt.index} 信息到剪贴板`);
+      }
+    }
+
+    // ── v-focus directive handled via directive registration below ──
+
+    onMounted(() => {
+      loadInterfaces();
+      addLog('info', 'Scapy Packet Sender 已启动，请导入 PCAP 文件');
+
+      window.sendToFreeSend = function(dst_ip, dst_port, protocol, payload) {
+        fsDstIp.value = dst_ip || '';
+        fsDstPort.value = dst_port || null;
+        fsProtocol.value = protocol || 'TCP';
+        fsPayload.value = payload || '';
+        window.switchToTab('freesend');
+      };
+
+      document.addEventListener('click', () => { ctxMenuVisible.value = false; });
+    });
+
+    return {
+      packets, selectedId, detail, checkedIds, selectAll,
+      interfaces, selectedIface,
+      logs, logEl, clearLog,
+      fileInput, uploading, saving, sending, batchSaving,
+      collapsedLayers, editingField,
+      batchEditVisible, batchField, batchValue,
+      sendDialogVisible, sendDialogTitle, pendingSendIds, useTcpMode,
+      logCollapsed, toggleLogCollapse, startLogResize,
+      rawEditorVisible, rawEditorTab, rawEditorContent, rawEditorError, rawTextareaRef,
+      switchRawTab, rawEditorCancel, rawEditorConfirm,
+      isEditableField,
+      fsPayload, fsHexPreview, fsDstIp, fsDstPort, fsProtocol, fsSending, fsResponse,
+      fsSendHistory, fsShowRespHex,
+      doFreeSend, fsLoadHistory, fsClearHistory,
+      triggerUpload, onFileChange,
+      selectPacket, toggleLayer, layerIcon,
+      startEdit, stopEdit, cancelEdit,
+      saveDetail, confirmSendOne, confirmBatchSend, doSend,
+      openBatchEdit, doBatchEdit,
+      toggleCheck, toggleSelectAll, protoCls,
+      ctxMenuVisible, ctxMenuX, ctxMenuY,
+      onPacketContextMenu, ctxSendToFreeSend, ctxCopyPacket
+    };
+  },
+
+  directives: {
+    focus: {
+      mounted(el) { nextTick(() => el.focus()); }
+    }
+  }
+}).use(ElementPlus).mount('#app');
+
+// 全局 Tab 切换函数
+window.switchToTab = function(tabName) {
+  const tabs = ['packets', 'freesend'];
+  tabs.forEach(name => {
+    const content = document.getElementById('tab-' + name);
+    const btn = document.getElementById('tab-btn-' + name);
+    if (name === tabName) {
+      if (content) content.classList.add('active');
+      if (btn) btn.classList.add('active');
+    } else {
+      if (content) content.classList.remove('active');
+      if (btn) btn.classList.remove('active');
+    }
+  });
+};
+</script>
+</body>
+</html>
