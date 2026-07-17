@@ -3,6 +3,10 @@ import sys
 import tempfile
 import json
 import traceback
+import socket
+import threading
+import ipaddress
+import time
 
 # 将项目中的scapy源码加入Python路径
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'scapy'))
@@ -24,6 +28,1001 @@ CORS(app)
 
 # 全局数据包存储
 packets_store = []
+
+# ─────────────────────────────────────────────
+# MITM SOCKS5 代理状态与数据模型
+# ─────────────────────────────────────────────
+
+proxy_state_lock = threading.RLock()
+proxy_state = {
+    'running': False,
+    'server_socket': None,
+    'listen_thread': None,
+    'bind_host': '0.0.0.0',
+    'port': 1080,
+}
+
+proxy_next_ids = {
+    'rule': 1,
+    'flow': 1,
+    'segment': 1,
+}
+
+proxy_rules = []   # list of dict
+proxy_flows = {}   # flow_id -> Flow
+proxy_segments = {}  # segment_id -> Segment
+
+
+class Flow:
+    """一个 SOCKS5 代理连接（TCP 或 UDP）"""
+    def __init__(self, flow_id, client_addr, dst_ip, dst_port, protocol):
+        self.id = flow_id
+        self.client_addr = client_addr
+        self.dst_ip = dst_ip
+        self.dst_port = dst_port
+        self.protocol = protocol
+        self.state = 'ACTIVE'
+        self.created_at = time.time()
+        self.updated_at = time.time()
+        # TCP
+        self.client_sock = None
+        self.server_sock = None
+        # UDP
+        self.udp_relay_sock = None
+        self.udp_client_addr = None
+        # segment_id -> threading.Event
+        self.pending_events = {}
+
+    def to_dict(self, with_counts=False):
+        d = {
+            'id': self.id,
+            'client_addr': self.client_addr,
+            'dst_ip': self.dst_ip,
+            'dst_port': self.dst_port,
+            'protocol': self.protocol,
+            'state': self.state,
+            'created_at': self.created_at,
+            'updated_at': self.updated_at,
+        }
+        if with_counts:
+            counts = {'PENDING': 0, 'FORWARDED': 0, 'DROPPED': 0, 'MODIFIED': 0}
+            for seg in proxy_segments.values():
+                if seg.flow_id == self.id and seg.state in counts:
+                    counts[seg.state] += 1
+            d.update({
+                'pending_count': counts['PENDING'],
+                'forwarded_count': counts['FORWARDED'],
+                'dropped_count': counts['DROPPED'],
+                'modified_count': counts['MODIFIED'],
+            })
+        return d
+
+
+class Segment:
+    """被拦截的一段数据（C2S 或 S2C）"""
+    def __init__(self, segment_id, flow_id, direction, payload, metadata):
+        self.id = segment_id
+        self.flow_id = flow_id
+        self.direction = direction  # 'C2S' or 'S2C'
+        self.original_payload = payload
+        self.modified_payload = None
+        self.state = 'PENDING'
+        self.created_at = time.time()
+        self.decided_at = None
+        self.metadata = metadata
+
+    def to_dict(self, detail=False):
+        d = {
+            'id': self.id,
+            'flow_id': self.flow_id,
+            'direction': self.direction,
+            'state': self.state,
+            'created_at': self.created_at,
+            'payload_length': len(self.original_payload),
+            'payload_preview_hex': self.original_payload[:32].hex(),
+        }
+        if detail:
+            d.update({
+                'decided_at': self.decided_at,
+                'payload_hex': self.original_payload.hex(),
+                'modified_payload_hex': self.modified_payload.hex() if self.modified_payload else None,
+                'metadata': self.metadata,
+            })
+        return d
+
+
+def _proxy_next_id(key):
+    with proxy_state_lock:
+        nid = proxy_next_ids[key]
+        proxy_next_ids[key] += 1
+        return nid
+
+
+def _ip_match(rule_ip, target_ip):
+    """支持精确匹配、CIDR 或空（任意）"""
+    if not rule_ip:
+        return True
+    try:
+        if '/' in rule_ip:
+            return ipaddress.ip_address(target_ip) in ipaddress.ip_network(rule_ip, strict=False)
+        return rule_ip == target_ip
+    except Exception:
+        return rule_ip == target_ip
+
+
+def _match_rule(flow, direction='C2S'):
+    """按顺序匹配第一条启用的规则，未命中返回 None"""
+    with proxy_state_lock:
+        for rule in proxy_rules:
+            if not rule.get('enabled', True):
+                continue
+            proto = rule.get('protocol', 'ANY')
+            if proto != 'ANY' and proto != flow.protocol:
+                continue
+            if not _ip_match(rule.get('target_ip'), flow.dst_ip):
+                continue
+            port = rule.get('target_port')
+            if port is not None and port != flow.dst_port:
+                continue
+            if direction == 'S2C' and not rule.get('intercept_response', False):
+                continue
+            return rule
+    return None
+
+
+# ─────────────────────────────────────────────
+# SOCKS5 协议辅助函数
+# ─────────────────────────────────────────────
+
+def _recv_exact(sock, n, timeout=5):
+    """从 socket 精确读取 n 字节"""
+    sock.settimeout(timeout)
+    data = b''
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk:
+            raise ConnectionError('连接关闭')
+        data += chunk
+    return data
+
+
+def _socks5_parse_request(sock):
+    """
+    解析 SOCKS5 请求，返回 (cmd, dst_ip, dst_port) 或抛出异常。
+    仅支持 IPv4(0x01) 和域名(0x03)。
+    """
+    # greeting: VER NMETHODS METHODS
+    header = _recv_exact(sock, 2)
+    ver, nmethods = header[0], header[1]
+    if ver != 0x05:
+        raise ValueError(f'不支持的 SOCKS 版本: {ver}')
+    _recv_exact(sock, nmethods)
+    # 选择无验证 0x00
+    sock.sendall(b'\x05\x00')
+
+    # request: VER CMD RSV ATYP DST.ADDR DST.PORT
+    req_header = _recv_exact(sock, 4)
+    _, cmd, _, atyp = req_header
+    if atyp == 0x01:  # IPv4
+        addr_bytes = _recv_exact(sock, 4)
+        dst_ip = socket.inet_ntoa(addr_bytes)
+    elif atyp == 0x03:  # 域名
+        domain_len = _recv_exact(sock, 1)[0]
+        domain = _recv_exact(sock, domain_len).decode('utf-8', errors='replace')
+        dst_ip = socket.getaddrinfo(domain, None, socket.AF_INET)[0][4][0]
+    elif atyp == 0x04:  # IPv6
+        addr_bytes = _recv_exact(sock, 16)
+        dst_ip = socket.inet_ntop(socket.AF_INET6, addr_bytes)
+    else:
+        raise ValueError(f'不支持的地址类型: {atyp}')
+
+    port_bytes = _recv_exact(sock, 2)
+    dst_port = (port_bytes[0] << 8) | port_bytes[1]
+    return cmd, dst_ip, dst_port
+
+
+def _socks5_reply(sock, bind_addr, bind_port, success=True, reply_code=None):
+    """发送 SOCKS5 回复报文"""
+    if reply_code is None:
+        reply_code = 0x00 if success else 0x01
+    try:
+        bind_ip = socket.inet_aton(bind_addr)
+        atyp = 0x01
+    except OSError:
+        bind_ip = b'\x00\x00\x00\x00'
+        atyp = 0x01
+    port_hi = (bind_port >> 8) & 0xff
+    port_lo = bind_port & 0xff
+    sock.sendall(bytes([0x05, reply_code, 0x00, atyp]) + bind_ip + bytes([port_hi, port_lo]))
+
+
+# ─────────────────────────────────────────────
+# Segment / Flow 操作辅助函数
+# ─────────────────────────────────────────────
+
+def _create_segment(flow, direction, payload, src_ip='', src_port=0):
+    """创建 Segment；若命中 INTERCEPT 规则返回 (segment, event)，否则返回 None"""
+    rule = _match_rule(flow, direction)
+    if rule is None:
+        return None
+    action = rule.get('action', 'INTERCEPT')
+    if action == 'DROP':
+        return 'DROP'
+    if action != 'INTERCEPT':
+        return None
+
+    seg_id = _proxy_next_id('segment')
+    metadata = {
+        'src_ip': src_ip or flow.client_addr[0],
+        'src_port': src_port or flow.client_addr[1],
+        'dst_ip': flow.dst_ip,
+        'dst_port': flow.dst_port,
+        'protocol': flow.protocol,
+    }
+    seg = Segment(seg_id, flow.id, direction, payload, metadata)
+    event = threading.Event()
+    with proxy_state_lock:
+        proxy_segments[seg_id] = seg
+        flow.pending_events[seg_id] = event
+        flow.updated_at = time.time()
+    return seg, event
+
+
+def _forward_or_drop_segment(seg_id, action, payload_hex=None):
+    """前端决定 Segment 的命运，返回 segment 对象"""
+    with proxy_state_lock:
+        seg = proxy_segments.get(seg_id)
+        if seg is None:
+            raise ValueError(f'Segment {seg_id} 不存在')
+        if seg.state != 'PENDING':
+            raise ValueError(f'Segment {seg_id} 已被处理')
+
+        if action == 'drop':
+            seg.state = 'DROPPED'
+        elif action == 'modify':
+            seg.modified_payload = bytes.fromhex(payload_hex) if payload_hex else b''
+            seg.state = 'MODIFIED'
+        else:
+            seg.state = 'FORWARDED'
+        seg.decided_at = time.time()
+
+        flow = proxy_flows.get(seg.flow_id)
+        event = flow.pending_events.pop(seg_id, None) if flow else None
+        if flow:
+            flow.updated_at = time.time()
+
+    if event:
+        event.set()
+    return seg
+
+
+def _relay_one_direction(src_sock, dst_sock, flow, direction, src_ip='', src_port=0, chunk_size=4096):
+    """单向 relay，支持拦截/修改/丢弃"""
+    try:
+        while True:
+            data = src_sock.recv(chunk_size)
+            if not data:
+                break
+
+            seg_info = _create_segment(flow, direction, data, src_ip, src_port)
+            if seg_info == 'DROP':
+                # 丢弃这一段，继续读下一段
+                continue
+            if isinstance(seg_info, tuple):
+                seg, event = seg_info
+                event.wait(timeout=300)
+                with proxy_state_lock:
+                    if seg.state == 'DROPPED':
+                        continue
+                    out_data = seg.modified_payload if seg.state == 'MODIFIED' else seg.original_payload
+            else:
+                out_data = data
+
+            if out_data:
+                dst_sock.sendall(out_data)
+    except (ConnectionError, OSError):
+        pass
+    except Exception:
+        pass
+
+
+# ─────────────────────────────────────────────
+# TCP CONNECT 处理
+# ─────────────────────────────────────────────
+
+def _handle_socks5_tcp_client(client_sock, client_addr, dst_ip, dst_port):
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.settimeout(10)
+    try:
+        server_sock.connect((dst_ip, dst_port))
+    except Exception:
+        _socks5_reply(client_sock, '0.0.0.0', 0, success=False, reply_code=0x05)
+        client_sock.close()
+        return
+
+    flow_id = _proxy_next_id('flow')
+    flow = Flow(flow_id, client_addr, dst_ip, dst_port, 'TCP')
+    flow.client_sock = client_sock
+    flow.server_sock = server_sock
+    with proxy_state_lock:
+        proxy_flows[flow_id] = flow
+
+    local_addr = server_sock.getsockname()
+    _socks5_reply(client_sock, local_addr[0], local_addr[1], success=True)
+
+    t1 = threading.Thread(target=_relay_one_direction,
+                          args=(client_sock, server_sock, flow, 'C2S', client_addr[0], client_addr[1]),
+                          daemon=True)
+    t2 = threading.Thread(target=_relay_one_direction,
+                          args=(server_sock, client_sock, flow, 'S2C', dst_ip, dst_port),
+                          daemon=True)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    with proxy_state_lock:
+        flow.state = 'CLOSED'
+        flow.updated_at = time.time()
+    try:
+        client_sock.close()
+    except Exception:
+        pass
+    try:
+        server_sock.close()
+    except Exception:
+        pass
+
+
+# ─────────────────────────────────────────────
+# UDP ASSOCIATE 处理（RFC 1928 UDP relay）
+# ─────────────────────────────────────────────
+
+def _handle_socks5_udp_client(client_sock, client_addr, dst_ip, dst_port):
+    udp_relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_relay.bind(('0.0.0.0', 0))
+    relay_addr = udp_relay.getsockname()
+
+    flow_id = _proxy_next_id('flow')
+    flow = Flow(flow_id, client_addr, dst_ip, dst_port, 'UDP')
+    flow.udp_relay_sock = udp_relay
+    flow.udp_client_addr = None
+    with proxy_state_lock:
+        proxy_flows[flow_id] = flow
+
+    _socks5_reply(client_sock, relay_addr[0], relay_addr[1], success=True)
+
+    udp_relay.settimeout(1.0)
+    client_alive = True
+
+    while client_alive:
+        try:
+            data, addr = udp_relay.recvfrom(65535)
+        except socket.timeout:
+            try:
+                client_sock.settimeout(0)
+                if client_sock.recv(1) == b'':
+                    client_alive = False
+                client_sock.setblocking(True)
+            except BlockingIOError:
+                client_sock.setblocking(True)
+                continue
+            except Exception:
+                client_alive = False
+            continue
+        except Exception:
+            break
+
+        if flow.udp_client_addr is None or addr == flow.udp_client_addr:
+            if len(data) < 10:
+                continue
+            frag = data[2]
+            atyp = data[3]
+            if frag != 0x00:
+                continue
+            if atyp == 0x01:
+                target_ip = socket.inet_ntoa(data[4:8])
+                target_port = (data[8] << 8) | data[9]
+                payload = data[10:]
+                direction = 'C2S'
+            elif atyp == 0x03:
+                dlen = data[4]
+                domain = data[5:5+dlen].decode('utf-8', errors='replace')
+                target_ip = socket.getaddrinfo(domain, None, socket.AF_INET)[0][4][0]
+                target_port = (data[5+dlen] << 8) | data[6+dlen]
+                payload = data[7+dlen:]
+                direction = 'C2S'
+            else:
+                continue
+        else:
+            target_ip = flow.dst_ip
+            target_port = flow.dst_port
+            payload = data
+            direction = 'S2C'
+
+        seg_info = _create_segment(flow, direction, payload,
+                                   src_ip=client_addr[0], src_port=client_addr[1])
+        if seg_info == 'DROP':
+            continue
+        if isinstance(seg_info, tuple):
+            seg, event = seg_info
+            event.wait(timeout=300)
+            with proxy_state_lock:
+                if seg.state == 'DROPPED':
+                    continue
+                out_payload = seg.modified_payload if seg.state == 'MODIFIED' else seg.original_payload
+        else:
+            out_payload = payload
+
+        if direction == 'C2S':
+            udp_relay.sendto(out_payload, (target_ip, target_port))
+            if flow.udp_client_addr is None:
+                flow.udp_client_addr = addr
+        else:
+            if flow.udp_client_addr:
+                header = b'\x00\x00\x00\x01' + socket.inet_aton(target_ip) + bytes([(target_port >> 8) & 0xff, target_port & 0xff])
+                udp_relay.sendto(header + out_payload, flow.udp_client_addr)
+
+    with proxy_state_lock:
+        flow.state = 'CLOSED'
+        flow.updated_at = time.time()
+    try:
+        udp_relay.close()
+    except Exception:
+        pass
+    try:
+        client_sock.close()
+    except Exception:
+        pass
+
+
+def _proxy_accept_loop(server_socket):
+    """代理 accept 循环"""
+    while True:
+        try:
+            server_socket.settimeout(1.0)
+            client_sock, client_addr = server_socket.accept()
+        except socket.timeout:
+            with proxy_state_lock:
+                if proxy_state['server_socket'] is not server_socket:
+                    break
+            continue
+        except OSError:
+            break
+        except Exception:
+            break
+
+        with proxy_state_lock:
+            if proxy_state['server_socket'] is not server_socket:
+                try:
+                    client_sock.close()
+                except Exception:
+                    pass
+                break
+
+        handler = threading.Thread(target=_handle_socks5_client,
+                                   args=(client_sock, client_addr),
+                                   daemon=True)
+        handler.start()
+
+
+def _handle_socks5_client(client_sock, client_addr):
+    """统一处理 SOCKS5 客户端连接：先握手，再根据 CMD 分发给 TCP/UDP 处理器"""
+    try:
+        cmd, dst_ip, dst_port = _socks5_parse_request(client_sock)
+        # 把 client_sock 交给对应处理器，但 _socks5_parse_request 已经消耗了 greeting+request
+        # 所以需要在这里直接根据 cmd 分发
+        if cmd == 0x01:
+            _handle_socks5_tcp_client(client_sock, client_addr, dst_ip, dst_port)
+        elif cmd == 0x03:
+            _handle_socks5_udp_client(client_sock, client_addr, dst_ip, dst_port)
+        else:
+            _socks5_reply(client_sock, '0.0.0.0', 0, success=False, reply_code=0x07)
+            client_sock.close()
+    except Exception:
+        try:
+            client_sock.close()
+        except Exception:
+            pass
+
+
+def _handle_socks5_tcp_client_after_request(client_sock, client_addr, dst_ip, dst_port):
+    server_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_sock.settimeout(10)
+    try:
+        server_sock.connect((dst_ip, dst_port))
+    except Exception:
+        _socks5_reply(client_sock, '0.0.0.0', 0, success=False, reply_code=0x05)
+        client_sock.close()
+        return
+
+    flow_id = _proxy_next_id('flow')
+    flow = Flow(flow_id, client_addr, dst_ip, dst_port, 'TCP')
+    flow.client_sock = client_sock
+    flow.server_sock = server_sock
+    with proxy_state_lock:
+        proxy_flows[flow_id] = flow
+
+    local_addr = server_sock.getsockname()
+    _socks5_reply(client_sock, local_addr[0], local_addr[1], success=True)
+
+    t1 = threading.Thread(target=_relay_one_direction,
+                          args=(client_sock, server_sock, flow, 'C2S', client_addr[0], client_addr[1]),
+                          daemon=True)
+    t2 = threading.Thread(target=_relay_one_direction,
+                          args=(server_sock, client_sock, flow, 'S2C', dst_ip, dst_port),
+                          daemon=True)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    with proxy_state_lock:
+        flow.state = 'CLOSED'
+        flow.updated_at = time.time()
+    try:
+        client_sock.close()
+    except Exception:
+        pass
+    try:
+        server_sock.close()
+    except Exception:
+        pass
+
+
+def _handle_socks5_udp_client_after_request(client_sock, client_addr, dst_ip, dst_port):
+    udp_relay = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_relay.bind(('0.0.0.0', 0))
+    relay_addr = udp_relay.getsockname()
+
+    flow_id = _proxy_next_id('flow')
+    flow = Flow(flow_id, client_addr, dst_ip, dst_port, 'UDP')
+    flow.udp_relay_sock = udp_relay
+    flow.udp_client_addr = None
+    with proxy_state_lock:
+        proxy_flows[flow_id] = flow
+
+    _socks5_reply(client_sock, relay_addr[0], relay_addr[1], success=True)
+
+    udp_relay.settimeout(1.0)
+    client_alive = True
+
+    while client_alive:
+        try:
+            data, addr = udp_relay.recvfrom(65535)
+        except socket.timeout:
+            try:
+                client_sock.settimeout(0)
+                if client_sock.recv(1) == b'':
+                    client_alive = False
+                client_sock.setblocking(True)
+            except BlockingIOError:
+                client_sock.setblocking(True)
+                continue
+            except Exception:
+                client_alive = False
+            continue
+        except Exception:
+            break
+
+        if flow.udp_client_addr is None or addr == flow.udp_client_addr:
+            if len(data) < 10:
+                continue
+            frag = data[2]
+            atyp = data[3]
+            if frag != 0x00:
+                continue
+            if atyp == 0x01:
+                target_ip = socket.inet_ntoa(data[4:8])
+                target_port = (data[8] << 8) | data[9]
+                payload = data[10:]
+                direction = 'C2S'
+            elif atyp == 0x03:
+                dlen = data[4]
+                domain = data[5:5+dlen].decode('utf-8', errors='replace')
+                target_ip = socket.getaddrinfo(domain, None, socket.AF_INET)[0][4][0]
+                target_port = (data[5+dlen] << 8) | data[6+dlen]
+                payload = data[7+dlen:]
+                direction = 'C2S'
+            else:
+                continue
+        else:
+            target_ip = flow.dst_ip
+            target_port = flow.dst_port
+            payload = data
+            direction = 'S2C'
+
+        seg_info = _create_segment(flow, direction, payload,
+                                   src_ip=client_addr[0], src_port=client_addr[1])
+        if seg_info == 'DROP':
+            continue
+        if isinstance(seg_info, tuple):
+            seg, event = seg_info
+            event.wait(timeout=300)
+            with proxy_state_lock:
+                if seg.state == 'DROPPED':
+                    continue
+                out_payload = seg.modified_payload if seg.state == 'MODIFIED' else seg.original_payload
+        else:
+            out_payload = payload
+
+        if direction == 'C2S':
+            udp_relay.sendto(out_payload, (target_ip, target_port))
+            if flow.udp_client_addr is None:
+                flow.udp_client_addr = addr
+        else:
+            if flow.udp_client_addr:
+                header = b'\x00\x00\x00\x01' + socket.inet_aton(target_ip) + bytes([(target_port >> 8) & 0xff, target_port & 0xff])
+                udp_relay.sendto(header + out_payload, flow.udp_client_addr)
+
+    with proxy_state_lock:
+        flow.state = 'CLOSED'
+        flow.updated_at = time.time()
+    try:
+        udp_relay.close()
+    except Exception:
+        pass
+    try:
+        client_sock.close()
+    except Exception:
+        pass
+
+
+def _start_proxy(port=1080, bind_host='0.0.0.0'):
+    """启动 SOCKS5 代理服务器"""
+    with proxy_state_lock:
+        if proxy_state['running']:
+            raise RuntimeError('代理已在运行')
+        try:
+            port = int(port)
+        except (ValueError, TypeError):
+            raise ValueError('端口必须是整数')
+        if not (1 <= port <= 65535):
+            raise ValueError('端口必须在 1-65535 之间')
+
+    server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server_socket.bind((bind_host, port))
+    server_socket.listen(128)
+
+    with proxy_state_lock:
+        proxy_state['running'] = True
+        proxy_state['server_socket'] = server_socket
+        proxy_state['port'] = port
+        proxy_state['bind_host'] = bind_host
+
+    listen_thread = threading.Thread(target=_proxy_accept_loop, args=(server_socket,), daemon=True)
+    listen_thread.start()
+    with proxy_state_lock:
+        proxy_state['listen_thread'] = listen_thread
+
+
+def _stop_proxy():
+    """停止 SOCKS5 代理服务器"""
+    with proxy_state_lock:
+        if not proxy_state['running']:
+            return False
+        proxy_state['running'] = False
+        server_socket = proxy_state.pop('server_socket', None)
+        proxy_state['listen_thread'] = None
+
+    if server_socket:
+        try:
+            server_socket.close()
+        except Exception:
+            pass
+
+    # 关闭所有 active flow 的 socket，让 relay 线程退出
+    with proxy_state_lock:
+        for flow in list(proxy_flows.values()):
+            if flow.state == 'ACTIVE':
+                flow.state = 'CLOSED'
+                for ev in list(flow.pending_events.values()):
+                    ev.set()
+                for sock in [flow.client_sock, flow.server_sock, flow.udp_relay_sock]:
+                    if sock:
+                        try:
+                            sock.close()
+                        except Exception:
+                            pass
+    return True
+
+
+# ─────────────────────────────────────────────
+# API 端点 - MITM SOCKS5 代理
+# ─────────────────────────────────────────────
+
+@app.route('/api/proxy/status', methods=['GET'])
+def proxy_status():
+    """获取代理运行状态"""
+    with proxy_state_lock:
+        stats = {
+            'total_flows': len(proxy_flows),
+            'active_flows': sum(1 for f in proxy_flows.values() if f.state == 'ACTIVE'),
+            'total_segments': len(proxy_segments),
+            'pending_segments': sum(1 for s in proxy_segments.values() if s.state == 'PENDING'),
+        }
+        return jsonify({
+            'running': proxy_state['running'],
+            'port': proxy_state['port'],
+            'bind_host': proxy_state['bind_host'],
+            'stats': stats,
+        })
+
+
+@app.route('/api/proxy/start', methods=['POST'])
+def proxy_start():
+    """启动 SOCKS5 代理"""
+    data = request.get_json(silent=True) or {}
+    port = data.get('port', 1080)
+    bind_host = data.get('bind_host', '0.0.0.0')
+    try:
+        _start_proxy(port=port, bind_host=bind_host)
+        return jsonify({
+            'message': f'SOCKS5 代理已启动: {bind_host}:{port}',
+            'running': True,
+            'port': int(port),
+            'bind_host': bind_host,
+        })
+    except RuntimeError as e:
+        return jsonify({'error': str(e)}), 409
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'error': f'启动代理失败: {str(e)}', 'detail': traceback.format_exc()}), 500
+
+
+@app.route('/api/proxy/stop', methods=['POST'])
+def proxy_stop():
+    """停止 SOCKS5 代理"""
+    try:
+        stopped = _stop_proxy()
+        if stopped:
+            return jsonify({'message': 'SOCKS5 代理已停止', 'running': False})
+        return jsonify({'message': '代理未在运行', 'running': False})
+    except Exception as e:
+        return jsonify({'error': f'停止代理失败: {str(e)}', 'detail': traceback.format_exc()}), 500
+
+
+@app.route('/api/proxy/rules', methods=['GET'])
+def proxy_rules_list():
+    """列出拦截规则"""
+    with proxy_state_lock:
+        return jsonify({'rules': list(proxy_rules)})
+
+
+@app.route('/api/proxy/rules', methods=['POST'])
+def proxy_rules_create():
+    """新增拦截规则"""
+    data = request.get_json(silent=True) or {}
+    name = data.get('name', '').strip()
+    target_ip = data.get('target_ip', '').strip() or None
+    target_port = data.get('target_port')
+    protocol = data.get('protocol', 'ANY')
+    action = data.get('action', 'INTERCEPT')
+    enabled = data.get('enabled', True)
+    intercept_response = data.get('intercept_response', False)
+
+    if not name:
+        return jsonify({'error': '规则名称不能为空'}), 400
+    if protocol not in ('TCP', 'UDP', 'ANY'):
+        return jsonify({'error': 'protocol 必须是 TCP/UDP/ANY'}), 400
+    if action not in ('INTERCEPT', 'FORWARD', 'DROP'):
+        return jsonify({'error': 'action 必须是 INTERCEPT/FORWARD/DROP'}), 400
+
+    if target_port is not None:
+        try:
+            target_port = int(target_port)
+            if not (1 <= target_port <= 65535):
+                raise ValueError
+        except (ValueError, TypeError):
+            return jsonify({'error': 'target_port 无效'}), 400
+
+    if target_ip:
+        try:
+            if '/' in target_ip:
+                ipaddress.ip_network(target_ip, strict=False)
+            else:
+                ipaddress.ip_address(target_ip)
+        except ValueError:
+            return jsonify({'error': 'target_ip 格式无效'}), 400
+
+    rule = {
+        'id': _proxy_next_id('rule'),
+        'name': name,
+        'target_ip': target_ip,
+        'target_port': target_port,
+        'protocol': protocol,
+        'action': action,
+        'enabled': bool(enabled),
+        'intercept_response': bool(intercept_response),
+    }
+    with proxy_state_lock:
+        proxy_rules.append(rule)
+    return jsonify({'id': rule['id'], 'rule': rule})
+
+
+@app.route('/api/proxy/rules/<int:rule_id>', methods=['PUT'])
+def proxy_rules_update(rule_id):
+    """更新拦截规则"""
+    data = request.get_json(silent=True) or {}
+    with proxy_state_lock:
+        rule = next((r for r in proxy_rules if r['id'] == rule_id), None)
+        if rule is None:
+            return jsonify({'error': f'规则 {rule_id} 不存在'}), 404
+
+        if 'name' in data:
+            name = data['name'].strip()
+            if not name:
+                return jsonify({'error': '规则名称不能为空'}), 400
+            rule['name'] = name
+        if 'target_ip' in data:
+            ip = data['target_ip'].strip() or None
+            if ip:
+                try:
+                    if '/' in ip:
+                        ipaddress.ip_network(ip, strict=False)
+                    else:
+                        ipaddress.ip_address(ip)
+                except ValueError:
+                    return jsonify({'error': 'target_ip 格式无效'}), 400
+            rule['target_ip'] = ip
+        if 'target_port' in data:
+            port = data['target_port']
+            if port is None:
+                rule['target_port'] = None
+            else:
+                try:
+                    port = int(port)
+                    if not (1 <= port <= 65535):
+                        raise ValueError
+                    rule['target_port'] = port
+                except (ValueError, TypeError):
+                    return jsonify({'error': 'target_port 无效'}), 400
+        if 'protocol' in data:
+            if data['protocol'] not in ('TCP', 'UDP', 'ANY'):
+                return jsonify({'error': 'protocol 必须是 TCP/UDP/ANY'}), 400
+            rule['protocol'] = data['protocol']
+        if 'action' in data:
+            if data['action'] not in ('INTERCEPT', 'FORWARD', 'DROP'):
+                return jsonify({'error': 'action 必须是 INTERCEPT/FORWARD/DROP'}), 400
+            rule['action'] = data['action']
+        if 'enabled' in data:
+            rule['enabled'] = bool(data['enabled'])
+        if 'intercept_response' in data:
+            rule['intercept_response'] = bool(data['intercept_response'])
+
+        return jsonify({'id': rule['id'], 'rule': rule})
+
+
+@app.route('/api/proxy/rules/<int:rule_id>', methods=['DELETE'])
+def proxy_rules_delete(rule_id):
+    """删除拦截规则"""
+    with proxy_state_lock:
+        rule = next((r for r in proxy_rules if r['id'] == rule_id), None)
+        if rule is None:
+            return jsonify({'error': f'规则 {rule_id} 不存在'}), 404
+        proxy_rules.remove(rule)
+    return jsonify({'message': f'规则 {rule_id} 已删除'})
+
+
+@app.route('/api/proxy/flows', methods=['GET'])
+def proxy_flows_list():
+    """列出 Flow"""
+    active_only = request.args.get('active_only', '0') == '1'
+    with proxy_state_lock:
+        flows = []
+        for f in proxy_flows.values():
+            if active_only and f.state != 'ACTIVE':
+                continue
+            flows.append(f.to_dict(with_counts=True))
+        flows.sort(key=lambda x: x['created_at'], reverse=True)
+        return jsonify({'flows': flows})
+
+
+@app.route('/api/proxy/flows/<int:flow_id>', methods=['GET'])
+def proxy_flow_detail(flow_id):
+    """Flow 详情"""
+    with proxy_state_lock:
+        flow = proxy_flows.get(flow_id)
+        if flow is None:
+            return jsonify({'error': f'Flow {flow_id} 不存在'}), 404
+        return jsonify(flow.to_dict(with_counts=True))
+
+
+@app.route('/api/proxy/flows/<int:flow_id>/segments', methods=['GET'])
+def proxy_flow_segments(flow_id):
+    """某个 Flow 的所有 Segment"""
+    with proxy_state_lock:
+        flow = proxy_flows.get(flow_id)
+        if flow is None:
+            return jsonify({'error': f'Flow {flow_id} 不存在'}), 404
+        segs = [s.to_dict() for s in proxy_segments.values() if s.flow_id == flow_id]
+        segs.sort(key=lambda x: x['created_at'])
+        return jsonify({'segments': segs})
+
+
+@app.route('/api/proxy/segments/<int:segment_id>', methods=['GET'])
+def proxy_segment_detail(segment_id):
+    """Segment 详情"""
+    with proxy_state_lock:
+        seg = proxy_segments.get(segment_id)
+        if seg is None:
+            return jsonify({'error': f'Segment {segment_id} 不存在'}), 404
+        return jsonify(seg.to_dict(detail=True))
+
+
+@app.route('/api/proxy/segments/<int:segment_id>/action', methods=['POST'])
+def proxy_segment_action(segment_id):
+    """对 Segment 执行 forward / drop / modify"""
+    data = request.get_json(silent=True) or {}
+    action = data.get('action', '').lower()
+    payload_hex = data.get('payload_hex')
+
+    if action not in ('forward', 'drop', 'modify'):
+        return jsonify({'error': 'action 必须是 forward/drop/modify'}), 400
+
+    try:
+        seg = _forward_or_drop_segment(segment_id, action, payload_hex)
+        return jsonify({'message': '操作成功', 'segment': seg.to_dict(detail=True)})
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        return jsonify({'error': f'处理失败: {str(e)}', 'detail': traceback.format_exc()}), 500
+
+
+@app.route('/api/proxy/segments/<int:segment_id>/to_packet_store', methods=['POST'])
+def proxy_segment_to_packet_store(segment_id):
+    """把 Segment 转成 Scapy 包加入 packets_store"""
+    with proxy_state_lock:
+        seg = proxy_segments.get(segment_id)
+        if seg is None:
+            return jsonify({'error': f'Segment {segment_id} 不存在'}), 404
+        meta = seg.metadata
+        payload = seg.modified_payload if seg.modified_payload is not None else seg.original_payload
+
+    try:
+        protocol = meta.get('protocol', 'TCP')
+        src_ip = meta.get('src_ip', '0.0.0.0')
+        dst_ip = meta.get('dst_ip', '0.0.0.0')
+        src_port = int(meta.get('src_port', 0)) or 12345
+        dst_port = int(meta.get('dst_port', 0)) or 80
+
+        if protocol == 'TCP':
+            pkt = IP(src=src_ip, dst=dst_ip) / TCP(sport=src_port, dport=dst_port) / Raw(load=payload)
+        elif protocol == 'UDP':
+            pkt = IP(src=src_ip, dst=dst_ip) / UDP(sport=src_port, dport=dst_port) / Raw(load=payload)
+        else:
+            pkt = IP(src=src_ip, dst=dst_ip) / Raw(load=payload)
+
+        pkt = apply_edits_to_packet(pkt, {})
+        with proxy_state_lock:
+            packet_id = len(packets_store)
+            packets_store.append(pkt)
+        return jsonify({
+            'message': f'已保存为包 #{packet_id + 1}',
+            'packet_id': packet_id,
+            'summary': packet_to_summary(packet_id, pkt),
+        })
+    except Exception as e:
+        return jsonify({'error': f'转换失败: {str(e)}', 'detail': traceback.format_exc()}), 500
+
+
+@app.route('/api/proxy/segments/<int:segment_id>/for_free_send', methods=['GET'])
+def proxy_segment_for_free_send(segment_id):
+    """返回 Segment 信息，用于填充自由发送表单"""
+    with proxy_state_lock:
+        seg = proxy_segments.get(segment_id)
+        if seg is None:
+            return jsonify({'error': f'Segment {segment_id} 不存在'}), 404
+        meta = seg.metadata
+        payload = seg.modified_payload if seg.modified_payload is not None else seg.original_payload
+        return jsonify({
+            'dst_ip': meta.get('dst_ip', ''),
+            'dst_port': meta.get('dst_port', 0),
+            'protocol': meta.get('protocol', 'TCP'),
+            'payload_hex': payload.hex(),
+        })
 
 
 # ─────────────────────────────────────────────
@@ -1182,6 +2181,8 @@ if __name__ == '__main__':
     print("  服务地址: http://0.0.0.0:5000")
     print("  访问地址: http://127.0.0.1:5000")
     print()
+    print("  [!] MITM SOCKS5 代理功能仅可在授权测试环境中使用!")
+    print()
     print("  API 端点列表:")
     print("    POST   /api/upload          上传pcap文件")
     print("    GET    /api/packets         获取数据包摘要列表")
@@ -1192,6 +2193,12 @@ if __name__ == '__main__':
     print("    POST   /api/send            发送数据包")
     print("    POST   /api/send/tcp        TCP连接模式发送")
     print("    POST   /api/send/custom     自由发送（直接输入目标+载荷）")
+    print("    GET    /api/proxy/status    代理状态")
+    print("    POST   /api/proxy/start     启动SOCKS5代理")
+    print("    POST   /api/proxy/stop      停止SOCKS5代理")
+    print("    GET    /api/proxy/rules     拦截规则列表")
+    print("    GET    /api/proxy/flows     活动连接列表")
+    print("    GET    /api/proxy/segments/<id>  数据段详情")
     print("=" * 60)
 
     # 确保 static 目录存在

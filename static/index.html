@@ -1160,6 +1160,169 @@
       color: var(--accent-red);
       border-color: var(--accent-red);
     }
+
+    /* ── Proxy Tab ── */
+    #tab-proxy {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+      background: var(--bg-primary);
+    }
+    #tab-proxy.active { display: flex; }
+
+    .proxy-main-area {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+      min-height: 0;
+      gap: 0;
+    }
+    .proxy-left {
+      width: 42%;
+      min-width: 300px;
+      display: flex;
+      flex-direction: column;
+      border-right: 2px solid var(--border-color);
+      overflow: hidden;
+      min-height: 0;
+    }
+    .proxy-right {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+    }
+    .proxy-panel {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-height: 0;
+      border-bottom: 1px solid var(--border-color);
+    }
+    .proxy-panel:last-child { border-bottom: none; }
+    .proxy-panel-header {
+      padding: 6px 10px;
+      background: var(--bg-card);
+      border-bottom: 1px solid var(--border-color);
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .proxy-panel-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .proxy-control-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .proxy-status {
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .proxy-status.running { color: var(--accent-green); }
+    .proxy-status.stopped { color: var(--text-muted); }
+
+    .proxy-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--mono-font);
+      font-size: 11px;
+    }
+    .proxy-table th {
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      padding: 5px 6px;
+      text-align: left;
+      border-bottom: 1px solid var(--border-accent);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+    }
+    .proxy-table td {
+      padding: 4px 6px;
+      border-bottom: 1px solid #1e1e38;
+      color: var(--text-primary);
+    }
+    .proxy-table tbody tr { cursor: pointer; transition: background 0.1s; }
+    .proxy-table tbody tr:hover { background: var(--bg-hover); }
+    .proxy-table tbody tr.selected { background: var(--bg-selected) !important; }
+    .proxy-table tbody tr.pending td { color: var(--accent-orange); }
+
+    .proxy-segment-detail {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .proxy-meta-grid {
+      display: grid;
+      grid-template-columns: 80px 1fr;
+      gap: 4px 8px;
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .proxy-meta-grid span:nth-child(odd) { text-align: right; }
+    .proxy-meta-grid span:nth-child(even) { color: var(--text-primary); font-family: var(--mono-font); }
+
+    .proxy-payload-editor {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-height: 120px;
+    }
+    .proxy-payload-editor label {
+      font-size: 11px;
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+    .proxy-payload-textarea {
+      flex: 1;
+      min-height: 120px;
+      background: #0a0a18;
+      border: 1px solid var(--border-accent);
+      border-radius: 4px;
+      color: var(--text-primary);
+      font-family: var(--mono-font);
+      font-size: 12px;
+      padding: 8px;
+      outline: none;
+      resize: vertical;
+      line-height: 1.5;
+    }
+    .proxy-payload-textarea:focus { border-color: var(--accent-blue); }
+
+    .proxy-action-bar {
+      display: flex;
+      gap: 8px;
+      padding: 8px 10px;
+      background: var(--bg-card);
+      border-top: 1px solid var(--border-color);
+      flex-shrink: 0;
+      align-items: center;
+    }
+    .proxy-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-left: auto;
+    }
   </style>
 </head>
 <body>
@@ -1197,6 +1360,7 @@
   <div id="tab-bar">
     <button class="tab-btn active" id="tab-btn-packets" onclick="switchToTab('packets')">📄 数据包列表</button>
     <button class="tab-btn" id="tab-btn-freesend" onclick="switchToTab('freesend')">📡 自由发送</button>
+    <button class="tab-btn" id="tab-btn-proxy" onclick="switchToTab('proxy')">🔍 MITM 代理</button>
   </div>
 
   <!-- ══ Tab1: 数据包列表 ══ -->
@@ -1493,6 +1657,177 @@
 
   </div><!-- end #tab-freesend -->
 
+  <!-- ══ Tab3: MITM 代理 ══ -->
+  <div id="tab-proxy" class="tab-content">
+    <div class="proxy-main-area">
+
+      <!-- 左侧：控制 + 规则 + Flow 列表 -->
+      <div class="proxy-left">
+
+        <!-- 控制面板 -->
+        <div class="proxy-panel" style="flex:0 0 auto;">
+          <div class="proxy-panel-header">
+            <span>🎛️ PROXY CONTROL</span>
+            <span :class="['proxy-status', proxyRunning?'running':'stopped']">{{proxyRunning?'运行中':'已停止'}}</span>
+          </div>
+          <div class="proxy-panel-body" style="flex:0 0 auto;">
+            <div class="proxy-control-row">
+              <el-input v-model.number="proxyPort" size="small" style="width:90px" placeholder="端口" :disabled="proxyRunning" />
+              <el-input v-model="proxyBindHost" size="small" style="width:120px" placeholder="0.0.0.0" :disabled="proxyRunning" />
+              <el-button size="small" type="success" :loading="proxyStarting" :disabled="proxyRunning" @click="startProxy">▶ 启动</el-button>
+              <el-button size="small" type="danger" :loading="proxyStopping" :disabled="!proxyRunning" @click="stopProxy">⏹ 停止</el-button>
+            </div>
+            <div style="font-size:11px;color:var(--text-muted);line-height:1.5;margin-top:4px;">
+              设备设置 SOCKS5 代理指向 {{proxyBindHost || '0.0.0.0'}}:{{proxyPort || 1080}}，命中规则的流量会暂停等待处理。
+            </div>
+          </div>
+        </div>
+
+        <!-- 规则面板 -->
+        <div class="proxy-panel" style="flex:0 0 auto;max-height:35%;">
+          <div class="proxy-panel-header">
+            <span>🛡️ INTERCEPT RULES</span>
+            <el-button size="small" text style="color:var(--accent-blue);font-size:11px;" @click="openRuleDialog()">+ 新增</el-button>
+          </div>
+          <div class="proxy-panel-body" style="padding:0;">
+            <table class="proxy-table">
+              <thead>
+                <tr>
+                  <th style="width:26px"></th>
+                  <th>名称</th>
+                  <th>目标</th>
+                  <th style="width:50px">动作</th>
+                  <th style="width:40px"></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="proxyRules.length===0">
+                  <td colspan="5" class="no-select" style="padding:20px;">暂无规则，所有流量直接转发</td>
+                </tr>
+                <tr v-for="r in proxyRules" :key="r.id" @click="selectRule(r)" :class="{selected: selectedRuleId===r.id}">
+                  <td>
+                    <el-checkbox :model-value="r.enabled" @change="toggleRuleEnabled(r, $event)" @click.stop size="small" />
+                  </td>
+                  <td>{{r.name}}</td>
+                  <td>{{r.target_ip||'Any'}}:{{r.target_port||'Any'}} ({{r.protocol}})</td>
+                  <td><span :class="protoCls(r.protocol==='UDP'?'UDP':'TCP')" class="proto-badge">{{r.action}}</span></td>
+                  <td style="text-align:right;">
+                    <button style="background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:12px;" @click.stop="editRule(r)">✎</button>
+                    <button style="background:none;border:none;color:var(--accent-red);cursor:pointer;font-size:12px;" @click.stop="deleteRule(r.id)">✖</button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Flow 列表 -->
+        <div class="proxy-panel" style="flex:1;">
+          <div class="proxy-panel-header">
+            <span>🌊 FLOWS</span>
+            <span style="color:var(--text-muted);font-size:10px;">{{proxyFlows.length}} total / {{proxyFlows.filter(f=>f.state==='ACTIVE').length}} active</span>
+          </div>
+          <div class="proxy-panel-body" style="padding:0;">
+            <table class="proxy-table">
+              <thead>
+                <tr>
+                  <th style="width:50px">ID</th>
+                  <th>目标</th>
+                  <th style="width:40px">P</th>
+                  <th style="width:50px">State</th>
+                  <th style="width:40px">Pending</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="proxyFlows.length===0">
+                  <td colspan="5" class="no-select" style="padding:20px;">暂无流量</td>
+                </tr>
+                <tr v-for="f in proxyFlows" :key="f.id" @click="selectFlow(f)" :class="['', selectedFlowId===f.id?'selected':'', f.pending_count>0?'pending':'']">
+                  <td>#{{f.id}}</td>
+                  <td>{{f.dst_ip}}:{{f.dst_port}}</td>
+                  <td><span :class="protoCls(f.protocol)" class="proto-badge">{{f.protocol}}</span></td>
+                  <td>{{f.state}}</td>
+                  <td>{{f.pending_count}}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- 右侧：Segment 列表 + 详情 -->
+      <div class="proxy-right">
+
+        <!-- Segment 列表 -->
+        <div class="proxy-panel" style="flex:0 0 auto;max-height:40%;">
+          <div class="proxy-panel-header">
+            <span>📦 SEGMENTS <span v-if="selectedFlowId">(Flow #{{selectedFlowId}})</span></span>
+            <span style="color:var(--text-muted);font-size:10px;">{{proxySegments.length}} total</span>
+          </div>
+          <div class="proxy-panel-body" style="padding:0;">
+            <table class="proxy-table">
+              <thead>
+                <tr>
+                  <th style="width:40px">Dir</th>
+                  <th style="width:60px">State</th>
+                  <th style="width:60px">Bytes</th>
+                  <th>Preview</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-if="proxySegments.length===0">
+                  <td colspan="4" class="no-select" style="padding:20px;">选择左侧 Flow 查看数据段</td>
+                </tr>
+                <tr v-for="s in proxySegments" :key="s.id" @click="selectSegment(s)" :class="['', selectedSegmentId===s.id?'selected':'', s.state==='PENDING'?'pending':'']">
+                  <td>{{s.direction}}</td>
+                  <td><span :class="protoCls(s.state==='PENDING'?'TCP':'UDP')" class="proto-badge">{{s.state}}</span></td>
+                  <td>{{s.payload_length}}</td>
+                  <td style="font-family:var(--mono-font);font-size:10px;color:var(--text-muted);">{{s.payload_preview_hex}}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Segment 详情 -->
+        <div class="proxy-panel" style="flex:1;">
+          <div class="proxy-panel-header">
+            <span>🔎 SEGMENT DETAIL</span>
+          </div>
+          <div v-if="!segmentDetail" class="fs-placeholder">选择 Segment 查看详情</div>
+          <div v-else class="proxy-segment-detail">
+            <div class="proxy-meta-grid">
+              <span>ID:</span><span>#{{segmentDetail.id}}</span>
+              <span>Flow:</span><span>#{{segmentDetail.flow_id}}</span>
+              <span>方向:</span><span>{{segmentDetail.direction}}</span>
+              <span>状态:</span><span>{{segmentDetail.state}}</span>
+              <span>源:</span><span>{{segmentDetail.metadata.src_ip}}:{{segmentDetail.metadata.src_port}}</span>
+              <span>目标:</span><span>{{segmentDetail.metadata.dst_ip}}:{{segmentDetail.metadata.dst_port}}</span>
+              <span>协议:</span><span>{{segmentDetail.metadata.protocol}}</span>
+              <span>大小:</span><span>{{segmentDetail.payload_length}} bytes</span>
+            </div>
+
+            <div class="proxy-payload-editor">
+              <label>Payload (Hex，可编辑后修改放行)</label>
+              <textarea class="proxy-payload-textarea" v-model="segmentDetail._payloadHex" spellcheck="false"></textarea>
+            </div>
+
+            <div class="proxy-action-bar">
+              <el-button size="small" type="success" :disabled="segmentDetail.state!=='PENDING'" @click="doSegmentAction('forward')">✔ 放行</el-button>
+              <el-button size="small" type="warning" :disabled="segmentDetail.state!=='PENDING'" @click="doSegmentAction('modify')">✎ 修改并放行</el-button>
+              <el-button size="small" type="danger" :disabled="segmentDetail.state!=='PENDING'" @click="doSegmentAction('drop')">✖ 丢弃</el-button>
+              <el-button size="small" @click="segmentToPacketStore">💾 保存到包列表</el-button>
+              <el-button size="small" @click="segmentToFreeSend">📡 发送到自由发送</el-button>
+              <span class="proxy-hint">PENDING 状态可操作；放行/丢弃后连接继续</span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div><!-- end #tab-proxy -->
+
   <!-- ══ Batch Edit Dialog ══ -->
   <el-dialog v-model="batchEditVisible" title="批量编辑" width="460px" :close-on-click-modal="false">
     <el-form label-width="90px" size="small">
@@ -1527,6 +1862,43 @@
     <template #footer>
       <el-button size="small" @click="sendDialogVisible=false">取消</el-button>
       <el-button size="small" type="success" @click="doSend" :loading="sending">确认发送</el-button>
+    </template>
+  </el-dialog>
+
+  <!-- ══ Proxy Rule Dialog ══ -->
+  <el-dialog v-model="ruleDialogVisible" title="拦截规则" width="460px" :close-on-click-modal="false">
+    <el-form label-width="100px" size="small">
+      <el-form-item label="规则名称">
+        <el-input v-model="ruleForm.name" placeholder="例如：拦截目标服务器" />
+      </el-form-item>
+      <el-form-item label="目标 IP">
+        <el-input v-model="ruleForm.target_ip" placeholder="精确 IP 或 CIDR，留空=任意" />
+      </el-form-item>
+      <el-form-item label="目标端口">
+        <el-input v-model.number="ruleForm.target_port" type="number" placeholder="留空=任意" />
+      </el-form-item>
+      <el-form-item label="协议">
+        <el-select v-model="ruleForm.protocol" style="width:100%">
+          <el-option label="ANY" value="ANY" />
+          <el-option label="TCP" value="TCP" />
+          <el-option label="UDP" value="UDP" />
+        </el-select>
+      </el-form-item>
+      <el-form-item label="动作">
+        <el-select v-model="ruleForm.action" style="width:100%">
+          <el-option label="INTERCEPT - 拦截并等待处理" value="INTERCEPT" />
+          <el-option label="FORWARD - 直接转发" value="FORWARD" />
+          <el-option label="DROP - 丢弃" value="DROP" />
+        </el-select>
+      </el-form-item>
+      <el-form-item>
+        <el-checkbox v-model="ruleForm.enabled">启用</el-checkbox>
+        <el-checkbox v-model="ruleForm.intercept_response" style="margin-left:16px;">拦截响应 (S2C)</el-checkbox>
+      </el-form-item>
+    </el-form>
+    <template #footer>
+      <el-button size="small" @click="ruleDialogVisible=false">取消</el-button>
+      <el-button size="small" type="primary" @click="saveRule" :loading="ruleSaving">保存</el-button>
     </template>
   </el-dialog>
 
@@ -1620,6 +1992,33 @@ createApp({
     const fsResponse     = ref(null);
     const fsSendHistory  = ref([]);
     const fsShowRespHex  = ref(false);
+
+    // ── Proxy state ──
+    const proxyRunning       = ref(false);
+    const proxyPort          = ref(1080);
+    const proxyBindHost      = ref('0.0.0.0');
+    const proxyStarting      = ref(false);
+    const proxyStopping      = ref(false);
+    const proxyRules         = ref([]);
+    const proxyFlows         = ref([]);
+    const proxySegments      = ref([]);
+    const selectedFlowId     = ref(null);
+    const selectedSegmentId  = ref(null);
+    const selectedRuleId     = ref(null);
+    const segmentDetail      = ref(null);
+    const proxyPollTimer     = ref(null);
+    const ruleDialogVisible  = ref(false);
+    const ruleSaving         = ref(false);
+    const ruleForm           = ref({
+      id: null,
+      name: '',
+      target_ip: '',
+      target_port: null,
+      protocol: 'ANY',
+      action: 'INTERCEPT',
+      enabled: true,
+      intercept_response: false,
+    });
 
     // 实时 hex 预览 (computed)
     const fsHexPreview = computed(() => {
@@ -2324,10 +2723,234 @@ createApp({
       }
     }
 
+    // ── Proxy methods ──
+    async function loadProxyStatus() {
+      try {
+        const data = await api('GET', '/api/proxy/status');
+        proxyRunning.value = data.running;
+        if (data.port) proxyPort.value = data.port;
+        if (data.bind_host) proxyBindHost.value = data.bind_host;
+        return data;
+      } catch (e) {
+        proxyRunning.value = false;
+      }
+    }
+
+    async function startProxy() {
+      proxyStarting.value = true;
+      try {
+        const data = await api('POST', '/api/proxy/start', {
+          port: proxyPort.value,
+          bind_host: proxyBindHost.value,
+        });
+        proxyRunning.value = data.running;
+        addLog('ok', data.message);
+        startProxyPoll();
+      } catch (e) {
+        addLog('error', `启动代理失败: ${e.message}`);
+      } finally {
+        proxyStarting.value = false;
+      }
+    }
+
+    async function stopProxy() {
+      proxyStopping.value = true;
+      try {
+        const data = await api('POST', '/api/proxy/stop');
+        proxyRunning.value = data.running;
+        addLog('info', data.message);
+        stopProxyPoll();
+      } catch (e) {
+        addLog('error', `停止代理失败: ${e.message}`);
+      } finally {
+        proxyStopping.value = false;
+      }
+    }
+
+    async function loadProxyRules() {
+      try {
+        const data = await api('GET', '/api/proxy/rules');
+        proxyRules.value = data.rules || [];
+      } catch (e) {
+        // silent
+      }
+    }
+
+    async function loadProxyFlows() {
+      try {
+        const data = await api('GET', '/api/proxy/flows');
+        proxyFlows.value = data.flows || [];
+      } catch (e) {
+        // silent
+      }
+    }
+
+    async function loadFlowSegments(flowId) {
+      try {
+        const data = await api('GET', `/api/proxy/flows/${flowId}/segments`);
+        proxySegments.value = data.segments || [];
+      } catch (e) {
+        proxySegments.value = [];
+      }
+    }
+
+    async function loadSegmentDetail(segId) {
+      try {
+        const data = await api('GET', `/api/proxy/segments/${segId}`);
+        data._payloadHex = data.modified_payload_hex !== null ? data.modified_payload_hex : data.payload_hex;
+        segmentDetail.value = data;
+      } catch (e) {
+        segmentDetail.value = null;
+      }
+    }
+
+    function selectFlow(f) {
+      selectedFlowId.value = f.id;
+      selectedSegmentId.value = null;
+      segmentDetail.value = null;
+      loadFlowSegments(f.id);
+    }
+
+    function selectSegment(s) {
+      selectedSegmentId.value = s.id;
+      loadSegmentDetail(s.id);
+    }
+
+    function selectRule(r) {
+      selectedRuleId.value = r.id;
+    }
+
+    function openRuleDialog(rule = null) {
+      if (rule) {
+        ruleForm.value = { ...rule };
+      } else {
+        ruleForm.value = {
+          id: null,
+          name: '',
+          target_ip: '',
+          target_port: null,
+          protocol: 'ANY',
+          action: 'INTERCEPT',
+          enabled: true,
+          intercept_response: false,
+        };
+      }
+      ruleDialogVisible.value = true;
+    }
+
+    function editRule(rule) {
+      openRuleDialog(rule);
+    }
+
+    async function saveRule() {
+      ruleSaving.value = true;
+      try {
+        const payload = { ...ruleForm.value };
+        if (!payload.target_port) payload.target_port = null;
+        if (!payload.target_ip) payload.target_ip = null;
+        if (payload.id) {
+          await api('PUT', `/api/proxy/rules/${payload.id}`, payload);
+          addLog('ok', `规则 #${payload.id} 已更新`);
+        } else {
+          await api('POST', '/api/proxy/rules', payload);
+          addLog('ok', '新规则已创建');
+        }
+        ruleDialogVisible.value = false;
+        await loadProxyRules();
+      } catch (e) {
+        addLog('error', `保存规则失败: ${e.message}`);
+      } finally {
+        ruleSaving.value = false;
+      }
+    }
+
+    async function deleteRule(ruleId) {
+      if (!confirm(`确定删除规则 #${ruleId}？`)) return;
+      try {
+        await api('DELETE', `/api/proxy/rules/${ruleId}`);
+        addLog('ok', `规则 #${ruleId} 已删除`);
+        await loadProxyRules();
+      } catch (e) {
+        addLog('error', `删除规则失败: ${e.message}`);
+      }
+    }
+
+    async function toggleRuleEnabled(rule, val) {
+      try {
+        await api('PUT', `/api/proxy/rules/${rule.id}`, { enabled: val });
+        rule.enabled = val;
+        addLog('info', `规则 #${rule.id} ${val ? '已启用' : '已禁用'}`);
+      } catch (e) {
+        addLog('error', `更新规则失败: ${e.message}`);
+      }
+    }
+
+    async function doSegmentAction(action) {
+      if (!segmentDetail.value) return;
+      const segId = segmentDetail.value.id;
+      try {
+        const payload = { action };
+        if (action === 'modify') {
+          payload.payload_hex = segmentDetail.value._payloadHex;
+        }
+        const data = await api('POST', `/api/proxy/segments/${segId}/action`, payload);
+        addLog('ok', `Segment #${segId} 已${action === 'forward' ? '放行' : action === 'drop' ? '丢弃' : '修改放行'}`);
+        await loadSegmentDetail(segId);
+        if (selectedFlowId.value) await loadFlowSegments(selectedFlowId.value);
+        await loadProxyFlows();
+      } catch (e) {
+        addLog('error', `处理 Segment 失败: ${e.message}`);
+      }
+    }
+
+    async function segmentToPacketStore() {
+      if (!segmentDetail.value) return;
+      try {
+        const data = await api('POST', `/api/proxy/segments/${segmentDetail.value.id}/to_packet_store`);
+        addLog('ok', data.message);
+        await loadPackets();
+      } catch (e) {
+        addLog('error', `保存到包列表失败: ${e.message}`);
+      }
+    }
+
+    async function segmentToFreeSend() {
+      if (!segmentDetail.value) return;
+      try {
+        const data = await api('GET', `/api/proxy/segments/${segmentDetail.value.id}/for_free_send`);
+        const text = hexToDisplayText(data.payload_hex || '');
+        window.sendToFreeSend(data.dst_ip, data.dst_port, data.protocol, text);
+      } catch (e) {
+        addLog('error', `发送到自由发送失败: ${e.message}`);
+      }
+    }
+
+    async function pollProxy() {
+      if (!proxyRunning.value) return;
+      await loadProxyStatus();
+      await loadProxyFlows();
+      if (selectedFlowId.value) await loadFlowSegments(selectedFlowId.value);
+      if (selectedSegmentId.value) await loadSegmentDetail(selectedSegmentId.value);
+    }
+
+    function startProxyPoll() {
+      stopProxyPoll();
+      proxyPollTimer.value = setInterval(pollProxy, 1000);
+    }
+
+    function stopProxyPoll() {
+      if (proxyPollTimer.value) {
+        clearInterval(proxyPollTimer.value);
+        proxyPollTimer.value = null;
+      }
+    }
+
     // ── v-focus directive handled via directive registration below ──
 
     onMounted(() => {
       loadInterfaces();
+      loadProxyStatus();
+      loadProxyRules();
       addLog('info', 'Scapy Packet Sender 已启动，请导入 PCAP 文件');
 
       window.sendToFreeSend = function(dst_ip, dst_port, protocol, payload) {
@@ -2363,7 +2986,18 @@ createApp({
       openBatchEdit, doBatchEdit,
       toggleCheck, toggleSelectAll, protoCls,
       ctxMenuVisible, ctxMenuX, ctxMenuY,
-      onPacketContextMenu, ctxSendToFreeSend, ctxCopyPacket
+      onPacketContextMenu, ctxSendToFreeSend, ctxCopyPacket,
+      // proxy
+      proxyRunning, proxyPort, proxyBindHost, proxyStarting, proxyStopping,
+      proxyRules, proxyFlows, proxySegments,
+      selectedFlowId, selectedSegmentId, selectedRuleId, segmentDetail,
+      ruleDialogVisible, ruleSaving, ruleForm,
+      loadProxyStatus, startProxy, stopProxy,
+      loadProxyRules, loadProxyFlows, loadFlowSegments, loadSegmentDetail,
+      selectFlow, selectSegment, selectRule,
+      openRuleDialog, editRule, saveRule, deleteRule, toggleRuleEnabled,
+      doSegmentAction, segmentToPacketStore, segmentToFreeSend,
+      pollProxy, startProxyPoll, stopProxyPoll
     };
   },
 
@@ -2376,7 +3010,7 @@ createApp({
 
 // 全局 Tab 切换函数
 window.switchToTab = function(tabName) {
-  const tabs = ['packets', 'freesend'];
+  const tabs = ['packets', 'freesend', 'proxy'];
   tabs.forEach(name => {
     const content = document.getElementById('tab-' + name);
     const btn = document.getElementById('tab-btn-' + name);
